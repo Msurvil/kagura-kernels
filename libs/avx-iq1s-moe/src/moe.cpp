@@ -5,6 +5,7 @@
 #include "thread_pool.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -31,22 +32,6 @@ namespace {
         }
     }
     return sum;
-}
-
-[[nodiscard]] float dot_iq1s(const IQ1SBlock *blocks, std::size_t block_count,
-                             const float *input, const Int8ActivationBlock *activation,
-                             SimdPath path) noexcept {
-#if defined(IQ1S_HAVE_AVXVNNI)
-    if (path == SimdPath::AvxVnni && activation != nullptr) {
-        return dot_iq1s_vnni(blocks, block_count, activation);
-    }
-#else
-    (void)activation;
-#endif
-    if (path == SimdPath::Avx2Fma) {
-        return dot_iq1s_avx2(blocks, block_count, input);
-    }
-    return dot_iq1s_scalar(blocks, block_count, input);
 }
 
 [[nodiscard]] float silu(float value) noexcept {
@@ -132,51 +117,131 @@ struct BatchContext {
     std::size_t tokens;
 };
 
-void process_expert(void *opaque, std::size_t expert_index) noexcept {
+constexpr std::size_t kOutputTile = 64U;
+constexpr std::size_t kMultiTokenLimit = 5U;
+
+void dot_iq1s_multi(const IQ1SBlock *blocks, std::size_t block_count,
+                    const float *const *inputs,
+                    const Int8ActivationBlock *const *activations,
+                    std::size_t input_count, float *outputs, SimdPath path) noexcept {
+#if defined(IQ1S_HAVE_AVXVNNI)
+    if (path == SimdPath::AvxVnni && activations != nullptr) {
+        dot_iq1s_vnni_multi(blocks, block_count, activations, input_count, outputs);
+        return;
+    }
+#else
+    (void)activations;
+#endif
+    if (path == SimdPath::Avx2Fma) {
+        dot_iq1s_avx2_multi(blocks, block_count, inputs, input_count, outputs);
+        return;
+    }
+    for (std::size_t token = 0; token < input_count; ++token) {
+        outputs[token] = dot_iq1s_scalar(blocks, block_count, inputs[token]);
+    }
+}
+
+void process_gate_up_tile(void *opaque, std::size_t task_index) noexcept {
     auto &context = *static_cast<BatchContext *>(opaque);
     const MoeModel &model = *context.model;
     MoeWorkspace &workspace = *context.workspace;
     const std::size_t hidden = model.hidden_size();
     const std::size_t intermediate = model.intermediate_size();
-    const std::size_t max_tokens = workspace.max_tokens();
-    float *expert_output = workspace.expert_buffer_data() + expert_index * max_tokens * hidden;
-    float *route_sum = workspace.route_sum_data() + expert_index * workspace.route_sum_stride();
+    const std::size_t tiles = (intermediate + kOutputTile - 1U) / kOutputTile;
+    const std::size_t expert_index = task_index / tiles;
+    const std::size_t tile = task_index % tiles;
+    const std::size_t row_begin = tile * kOutputTile;
+    const std::size_t row_end = std::min(row_begin + kOutputTile, intermediate);
+    const std::size_t active_count = workspace.active_token_count(expert_index);
+    if (active_count == 0U) return;
+    const std::uint32_t *active_tokens = workspace.active_token_data(expert_index);
     const ExpertWeights &expert = model.expert(expert_index);
-    for (std::size_t token = 0; token < context.tokens; ++token) {
-        float weight_sum = 0.0F;
-        for (std::size_t choice = 0; choice < context.routes[token].count; ++choice) {
-            if (context.routes[token].expert[choice] == expert_index) {
-                weight_sum += context.routes[token].weight[choice];
+    std::array<const float *, kMultiTokenLimit> input_pointers{};
+    std::array<const Int8ActivationBlock *, kMultiTokenLimit> activation_pointers{};
+    std::array<float, kMultiTokenLimit> gate_values{};
+    std::array<float, kMultiTokenLimit> up_values{};
+    for (std::size_t chunk_begin = 0; chunk_begin < active_count;
+         chunk_begin += kMultiTokenLimit) {
+        const std::size_t chunk_count = std::min(kMultiTokenLimit, active_count - chunk_begin);
+        for (std::size_t slot = 0; slot < chunk_count; ++slot) {
+            const std::size_t token = active_tokens[chunk_begin + slot];
+            input_pointers[slot] = context.input.data() + token * hidden;
+            if (context.path == SimdPath::AvxVnni) {
+                activation_pointers[slot] = workspace.input_activation_data(token);
             }
         }
-        route_sum[token] = weight_sum;
-        float *token_output = expert_output + token * hidden;
-        std::fill_n(token_output, hidden, 0.0F);
-        if (weight_sum == 0.0F) {
-            continue;
+        for (std::size_t row = row_begin; row < row_end; ++row) {
+            dot_iq1s_multi(expert.gate.row_blocks(row), expert.gate.blocks_per_row(),
+                           input_pointers.data(),
+                           context.path == SimdPath::AvxVnni ? activation_pointers.data() : nullptr,
+                           chunk_count, gate_values.data(), context.path);
+            dot_iq1s_multi(expert.up.row_blocks(row), expert.up.blocks_per_row(),
+                           input_pointers.data(),
+                           context.path == SimdPath::AvxVnni ? activation_pointers.data() : nullptr,
+                           chunk_count, up_values.data(), context.path);
+            for (std::size_t slot = 0; slot < chunk_count; ++slot) {
+                const std::size_t token = active_tokens[chunk_begin + slot];
+                workspace.expert_hidden_data(expert_index, token)[row] =
+                    silu(gate_values[slot]) * up_values[slot];
+            }
         }
-        const float *token_input = context.input.data() + token * hidden;
-        const Int8ActivationBlock *input_activation =
-            context.path == SimdPath::AvxVnni ? workspace.input_activation_data(token) : nullptr;
-        float *hidden_values = workspace.expert_hidden_data(expert_index, token);
-        for (std::size_t row = 0; row < intermediate; ++row) {
-            const float gate = dot_iq1s(expert.gate.row_blocks(row), expert.gate.blocks_per_row(),
-                                       token_input, input_activation, context.path);
-            const float up = dot_iq1s(expert.up.row_blocks(row), expert.up.blocks_per_row(),
-                                     token_input, input_activation, context.path);
-            hidden_values[row] = silu(gate) * up;
+    }
+}
+
+void process_hidden_quantize(void *opaque, std::size_t task_index) noexcept {
+    auto &context = *static_cast<BatchContext *>(opaque);
+    const std::size_t tokens = context.tokens;
+    const std::size_t expert = task_index / tokens;
+    const std::size_t token = task_index % tokens;
+    MoeWorkspace &workspace = *context.workspace;
+    const float *route_sum = workspace.route_sum_data() + expert * workspace.route_sum_stride();
+    if (route_sum[token] == 0.0F) return;
+    float *hidden = workspace.expert_hidden_data(expert, token);
+    quantize_activations(std::span<const float>(hidden, context.model->intermediate_size()), 1U,
+                         context.model->intermediate_size(),
+                         std::span<Int8ActivationBlock>(
+                             workspace.expert_hidden_activation_data(expert, token),
+                             context.model->intermediate_size() / kActivationBlockWeights), true);
+}
+
+void process_down_tile(void *opaque, std::size_t task_index) noexcept {
+    auto &context = *static_cast<BatchContext *>(opaque);
+    const MoeModel &model = *context.model;
+    MoeWorkspace &workspace = *context.workspace;
+    const std::size_t hidden = model.hidden_size();
+    const std::size_t tiles = (hidden + kOutputTile - 1U) / kOutputTile;
+    const std::size_t expert_index = task_index / tiles;
+    const std::size_t tile = task_index % tiles;
+    const std::size_t row_begin = tile * kOutputTile;
+    const std::size_t row_end = std::min(row_begin + kOutputTile, hidden);
+    const std::size_t active_count = workspace.active_token_count(expert_index);
+    if (active_count == 0U) return;
+    const std::uint32_t *active_tokens = workspace.active_token_data(expert_index);
+    const ExpertWeights &expert = model.expert(expert_index);
+    float *expert_output = workspace.expert_buffer_data() +
+                           expert_index * workspace.max_tokens() * hidden;
+    std::array<const float *, kMultiTokenLimit> hidden_pointers{};
+    std::array<const Int8ActivationBlock *, kMultiTokenLimit> activation_pointers{};
+    std::array<float, kMultiTokenLimit> values{};
+    for (std::size_t chunk_begin = 0; chunk_begin < active_count;
+         chunk_begin += kMultiTokenLimit) {
+        const std::size_t chunk_count = std::min(kMultiTokenLimit, active_count - chunk_begin);
+        for (std::size_t slot = 0; slot < chunk_count; ++slot) {
+            const std::size_t token = active_tokens[chunk_begin + slot];
+            hidden_pointers[slot] = workspace.expert_hidden_data(expert_index, token);
+            if (context.path == SimdPath::AvxVnni) {
+                activation_pointers[slot] = workspace.expert_hidden_activation_data(expert_index, token);
+            }
         }
-        Int8ActivationBlock *hidden_activation = nullptr;
-        if (context.path == SimdPath::AvxVnni) {
-            hidden_activation = workspace.expert_hidden_activation_data(expert_index, token);
-            quantize_activations(std::span<const float>(hidden_values, intermediate), 1U, intermediate,
-                                 std::span<Int8ActivationBlock>(
-                                     hidden_activation,
-                                     intermediate / kActivationBlockWeights), true);
-        }
-        for (std::size_t row = 0; row < hidden; ++row) {
-            token_output[row] = dot_iq1s(expert.down.row_blocks(row), expert.down.blocks_per_row(),
-                                         hidden_values, hidden_activation, context.path);
+        for (std::size_t row = row_begin; row < row_end; ++row) {
+            dot_iq1s_multi(expert.down.row_blocks(row), expert.down.blocks_per_row(),
+                           hidden_pointers.data(),
+                           context.path == SimdPath::AvxVnni ? activation_pointers.data() : nullptr,
+                           chunk_count, values.data(), context.path);
+            for (std::size_t slot = 0; slot < chunk_count; ++slot) {
+                const std::size_t token = active_tokens[chunk_begin + slot];
+                expert_output[token * hidden + row] = values[slot];
+            }
         }
     }
 }
@@ -198,10 +263,46 @@ bool forward_optimized_impl(const MoeModel &model, std::span<const float> input,
                                                                 hidden_blocks), use_avx2);
         }
     }
+    const std::size_t expert_count = model.expert_count();
+    const std::size_t route_stride = workspace.route_sum_stride();
+    std::fill_n(workspace.route_sum_data(), expert_count * route_stride, 0.0F);
+    for (std::size_t token = 0; token < tokens; ++token) {
+        for (std::size_t choice = 0; choice < routes[token].count; ++choice) {
+            const std::size_t expert = routes[token].expert[choice];
+            workspace.route_sum_data()[expert * route_stride + token] += routes[token].weight[choice];
+        }
+    }
+    for (std::size_t expert = 0; expert < expert_count; ++expert) {
+        const float *route_sum = workspace.route_sum_data() + expert * route_stride;
+        std::uint32_t *active = workspace.active_token_data(expert);
+        std::size_t active_count = 0U;
+        for (std::size_t token = 0; token < tokens; ++token) {
+            if (route_sum[token] != 0.0F) {
+                active[active_count++] = static_cast<std::uint32_t>(token);
+            }
+        }
+        workspace.set_active_token_count(expert, active_count);
+    }
     std::fill_n(output.data(), tokens * model.hidden_size(), 0.0F);
     BatchContext context{&model, input, routes, &workspace, path, tokens};
-    workspace.parallel_for(model.expert_count(), process_expert, &context);
-    for (std::size_t expert = 0; expert < model.expert_count(); ++expert) {
+    const std::size_t intermediate_tiles =
+        (model.intermediate_size() + kOutputTile - 1U) / kOutputTile;
+    const std::size_t hidden_tiles = (model.hidden_size() + kOutputTile - 1U) / kOutputTile;
+    if ((intermediate_tiles != 0U && expert_count > std::numeric_limits<std::size_t>::max() /
+                                             intermediate_tiles) ||
+        (hidden_tiles != 0U && expert_count > std::numeric_limits<std::size_t>::max() /
+                                     hidden_tiles)) {
+        return false;
+    }
+    workspace.parallel_for(expert_count * intermediate_tiles, process_gate_up_tile, &context);
+    if (path == SimdPath::AvxVnni) {
+        if (tokens != 0U && expert_count > std::numeric_limits<std::size_t>::max() / tokens) {
+            return false;
+        }
+        workspace.parallel_for(expert_count * tokens, process_hidden_quantize, &context);
+    }
+    workspace.parallel_for(expert_count * hidden_tiles, process_down_tile, &context);
+    for (std::size_t expert = 0; expert < expert_count; ++expert) {
         const float *expert_output = workspace.expert_buffer_data() +
                                      expert * workspace.max_tokens() * model.hidden_size();
         const float *route_sum = workspace.route_sum_data() + expert * workspace.route_sum_stride();
@@ -259,6 +360,8 @@ MoeWorkspace::MoeWorkspace(std::size_t max_tokens, std::size_t hidden, std::size
       expert_buffer_(checked_size(input_buffer_.size(), 32U), 0.0F),
       route_sum_(checked_size(max_tokens / 16U + (max_tokens % 16U != 0U), 16U * 32U), 0.0F),
       route_sum_stride_(route_sum_.size() / 32U),
+      active_tokens_(checked_size(max_tokens, 32U), 0U),
+      active_counts_(32U, 0U),
       expert_hidden_buffer_(checked_size(hidden_buffer_.size(), 32U), 0.0F),
       hidden_activation_buffer_(checked_size(max_tokens, activation_blocks_per_row_ * 32U)),
       pool_(std::make_unique<ThreadPool>(threads)) {}

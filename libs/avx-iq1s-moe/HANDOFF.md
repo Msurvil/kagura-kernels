@@ -1,5 +1,63 @@
 # IQ1_S MoE 验证与交接
 
+## v2 本会话验收
+
+2026-12-28 在当前 Linux x86-64、4 vCPU Ryzen 7 5800X 虚拟机上完成 v2 架构优化。此环境没有暴露 AVX-VNNI，因此压测运行在 AVX2+FMA 路径。VNNI 源文件仍通过 GCC VEX intrinsic 探测和编译，运行期会按 CPUID 选择路径。
+
+### v2 变更
+
+- `src/avx2.cpp` 与 `src/vnni.cpp` 新增最多五个 token 的点积微内核。每个输出行只解码一次 IQ1_S 权重，同时在寄存器中累加活跃 token。`src/moe.cpp` 对 gate、up 和 down 都使用该接口。
+- `MoeWorkspace` 预分配每专家活跃 token 索引和合并后的 route weight。重复专家 ID 只计算一次，权重抵消为零的 token 不进入热路径。
+- gate/up 和 down 分成 64 行的专家 × 输出行 tile，通过持久线程池动态分发。阶段之间只有预分配 scratch 的依赖，没有锁和热路径堆分配。
+- `tests/test_main.cpp` 增加五 token SIMD 微内核断言，以及 M=1..5、重复/不同专家、空路由、抵消权重和 1/2/4/8 线程一致性测试。
+
+### v2 本机结果
+
+构建与测试均使用 `-j2`。新增代码通过以下检查。
+
+```sh
+cmake -S . -B build-v2 -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-v2 -j2
+ctest --test-dir build-v2 --output-on-failure -V
+
+cmake -S . -B build-avx2-v2 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DIQ1S_ENABLE_AVXVNNI=OFF
+cmake --build build-avx2-v2 -j2
+ctest --test-dir build-avx2-v2 --output-on-failure -V
+
+cmake -S . -B build-v2-sanitize -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_FLAGS='-Og -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all -fno-pie' \
+  -DCMAKE_EXE_LINKER_FLAGS=-no-pie
+cmake --build build-v2-sanitize -j2
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir build-v2-sanitize --output-on-failure -V
+
+cmake -S . -B build-v2-tsan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_FLAGS='-O1 -fsanitize=thread -fno-omit-frame-pointer -fno-pie' \
+  -DCMAKE_EXE_LINKER_FLAGS=-no-pie
+cmake --build build-v2-tsan -j2
+TSAN_OPTIONS=halt_on_error=1 setarch "$(uname -m)" -R \
+  ctest --test-dir build-v2-tsan --output-on-failure -V
+```
+
+Release、AVX2-only、ASan/UBSan 和 TSan 均为 `1/1`。单测最低逐 token 余弦为 `0.999999999993`，压测最低逐 token 余弦为 `0.999999999998`。本机会话的 `simd_path` 为 `AVX2+FMA`。
+
+基线和 v2 使用同一压测命令，基线从提交 `2f593fb` 的干净归档构建。下表是 `cold-4` 的完整前向平均耗时，单位为毫秒。
+
+| M | 线程 | `2f593fb` | v2 | 加速比 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1 | 30.096 | 31.079 | 0.97× |
+| 1 | 2 | 18.724 | 17.620 | 1.06× |
+| 1 | 4 | 9.388 | 9.449 | 0.99× |
+| 4 | 1 | 120.141 | 39.439 | 3.05× |
+| 4 | 2 | 74.442 | 22.459 | 3.31× |
+| 4 | 4 | 38.441 | 12.444 | 3.09× |
+| 5 | 1 | 154.157 | 47.335 | 3.26× |
+| 5 | 2 | 94.174 | 26.985 | 3.49× |
+| 5 | 4 | 48.978 | 14.882 | 3.29× |
+
+M=4 在 1/2/4 线程的总耗时加权平均加速为 `3.13×`，M=5 为 `3.33×`。M=1 没有权重复用机会，结果处于计时噪声范围。v2 仍按旧定义输出逻辑 `GB_per_s`，该字段把每个 token 的专家字节数计入分子，不能当作实际 DRAM 流量。
+
 ## 当前状态
 
 2026-12-28，在 Linux x86-64、4 vCPU 的 Ryzen 7 5800X 虚拟机上完成。CMake 3.28.3，Ninja 1.11.1。运行路径为 AVX2+FMA。虚拟机未暴露 AVX-VNNI，内存代际未核实。本文的实测性能仅适用于该环境。
@@ -8,9 +66,10 @@
 | --- | --- | --- |
 | 验证基线 | `6a9f2f04004f5ea3d418e9907449fd13f150859a` | 在线激活量化、运行期分发、持久化线程池、参数与精度校验、修正缓存测量 |
 | 优化后的代码 | `acc54c171fab54407dbf62c530de2228a7e332c5` | 共享子块解码、AVX2 整组扩展、VNNI 精确整数权重、穷举网格点积测试 |
-| 文档与数据 | `git log -1 --format=%H -- HANDOFF.md` | 本文、README 和两份 CSV。该提交不改变受测代码。 |
+| 历史文档 | `2f593fb` | API、基准格式和原生 AVX-VNNI 验收步骤。CSV 输出可由基准命令重新生成。 |
+| v2 架构优化 | `fb41a06` | 五 token 点积微内核、专家 × 行 tile 调度、活跃路由表和完整回归/压测 |
 
-基线提交后 `git status --short` 无输出。收尾检查使用 `git status --short`、`git log -3 --oneline` 和 `git diff --check`。构建目录与临时工具均可由下述命令重新生成或由系统工具替代。
+v2 提交后 `git status --short` 无输出。收尾检查使用 `git status --short`、`git log -3 --oneline` 和 `git diff --check`。构建目录与临时工具均可由下述命令重新生成或由系统工具替代。
 
 ### 文件清单
 

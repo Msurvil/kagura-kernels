@@ -109,6 +109,18 @@ public:
     }
     [[nodiscard]] float * expert_buffer_data() noexcept { return expert_buffer_.data(); }
     [[nodiscard]] float * route_sum_data() noexcept { return route_sum_.data(); }
+    [[nodiscard]] std::uint32_t * active_token_data(std::size_t expert) noexcept {
+        return active_tokens_.data() + expert * max_tokens_;
+    }
+    [[nodiscard]] const std::uint32_t * active_token_data(std::size_t expert) const noexcept {
+        return active_tokens_.data() + expert * max_tokens_;
+    }
+    [[nodiscard]] std::size_t active_token_count(std::size_t expert) const noexcept {
+        return active_counts_[expert];
+    }
+    void set_active_token_count(std::size_t expert, std::size_t count) noexcept {
+        active_counts_[expert] = static_cast<std::uint32_t>(count);
+    }
     [[nodiscard]] float * expert_hidden_data(std::size_t expert, std::size_t token) noexcept {
         return expert_hidden_buffer_.data() +
                (expert * max_tokens_ + token) * intermediate_size();
@@ -138,6 +150,8 @@ private:
     std::vector<float> expert_buffer_;
     std::vector<float> route_sum_;
     std::size_t route_sum_stride_;
+    std::vector<std::uint32_t> active_tokens_;
+    std::vector<std::uint32_t> active_counts_;
     std::vector<float> expert_hidden_buffer_;
     std::vector<Int8ActivationBlock> hidden_activation_buffer_;
     std::unique_ptr<ThreadPool> pool_;

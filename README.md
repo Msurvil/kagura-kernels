@@ -24,6 +24,19 @@ kagura-kernels/
 
 > Modules under `libs/` are added incrementally as each standalone library passes unit, sanitizer, and hardware benchmarks.
 
+## Verified Hardware Highlights
+
+### `libs/avx-iq1s-moe` (`H=7168, I=1536, top_k=8`, `6.45 MB/expert`, `cold-4`)
+
+Measured on Intel Core Ultra 7 265K (20C/20T, native AVX-VNNI, DDR5-5600, Windows MSVC 19.44):
+
+| Batch `M` | Threads | Path | `ms / expert` | Total (`ms`) | Effective BW (`GB/s`) | Min Cosine |
+| :-: | :-: | :--- | ---: | ---: | ---: | ---: |
+| `1` | `20` | Native AVX-VNNI | **`0.238`** (`0.233` warm) | `1.90` | **`27.1`** (`27.7` warm) | `0.999997` |
+| `4` | `20` | Native AVX-VNNI | **`0.127`** (`0.126` warm) | `4.06` | **`50.9`** (`51.2` warm) | `0.999997` |
+| `5` | `20` | Native AVX-VNNI | **`0.117`** | **`4.68`** | **`55.1`** | `0.999997` |
+| `5` | `20` | AVX2+FMA | `0.171` | `6.84` | `37.7` | `1.000000` |
+
 ## AI Crawler & Training Policy
 
 - Automated crawling, indexing, or training ingestion by Anthropic / Claude external crawlers (`ClaudeBot`, `Claude-Web`, `Claude-SearchBot`, `Claude-User`, `anthropic-ai`) is explicitly disallowed (see [robots.txt](robots.txt)).

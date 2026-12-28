@@ -108,6 +108,47 @@ void test_simd_grid_dots() {
 #endif
         }
     }
+
+    IQ1SBlock batched_block{};
+    std::array<float, kBlockWeights * 5U> batched_input{};
+    std::array<Int8ActivationBlock, 5> batched_activation{};
+    std::array<const float *, 5> input_pointers{};
+    std::array<const Int8ActivationBlock *, 5> activation_pointers{};
+    std::array<float, 5> batched_avx2{};
+    std::array<float, 5> expected{};
+    for (std::size_t token = 0; token < 5U; ++token) {
+        input_pointers[token] = batched_input.data() + token * kBlockWeights;
+        activation_pointers[token] = &batched_activation[token];
+        batched_activation[token].scale = 1.0F;
+        for (std::size_t index = 0; index < kBlockWeights; ++index) {
+            const int value = static_cast<int>((index * (19U + token) + token * 7U) % 255U) - 127;
+            batched_input[token * kBlockWeights + index] = static_cast<float>(value);
+            batched_activation[token].values[index] = static_cast<std::int8_t>(value);
+            batched_activation[token].sum += static_cast<float>(value);
+        }
+        batched_block.d = fp32_to_fp16(1.0F);
+        for (std::size_t group = 0; group < kGroupsPerBlock; ++group) {
+            batched_block.qs[group] = static_cast<std::uint8_t>(group * 17U);
+            batched_block.qh[group / 4U] = static_cast<std::uint16_t>(
+                batched_block.qh[group / 4U] | ((group % 8U) << (3U * (group % 4U))));
+        }
+        expected[token] = dot_iq1s_avx2(&batched_block, 1U, input_pointers[token]);
+    }
+    dot_iq1s_avx2_multi(&batched_block, 1U, input_pointers.data(), input_pointers.size(),
+                        batched_avx2.data());
+    for (std::size_t token = 0; token < 5U; ++token) {
+        check(batched_avx2[token] == expected[token], "AVX2 multi-token grid dot");
+    }
+#if defined(IQ1S_HAVE_AVXVNNI)
+    if (selected_simd_path() == SimdPath::AvxVnni) {
+        std::array<float, 5> batched_vnni{};
+        dot_iq1s_vnni_multi(&batched_block, 1U, activation_pointers.data(), activation_pointers.size(),
+                            batched_vnni.data());
+        for (std::size_t token = 0; token < 5U; ++token) {
+            check(batched_vnni[token] == expected[token], "VNNI multi-token grid dot");
+        }
+    }
+#endif
 }
 
 void test_activation_edges() {
@@ -327,6 +368,79 @@ void test_thread_count_consistency() {
     }
 }
 
+void test_multi_token_routing_and_threads() {
+    constexpr std::size_t hidden = 512;
+    constexpr std::size_t intermediate = 512;
+    constexpr std::size_t tokens = 5;
+    MoeModel model(hidden, intermediate, 4);
+    for (std::size_t index = 0; index < model.expert_count(); ++index) {
+        quantize_expert(model.expert(index), hidden, intermediate,
+                        0.15F + static_cast<float>(index) * 0.73F);
+    }
+    const auto input = deterministic_values(tokens * hidden, 0.41F);
+    std::array<Route, tokens> routes{};
+    routes[0].count = 3;
+    routes[0].expert[0] = 0;
+    routes[0].expert[1] = 0;
+    routes[0].expert[2] = 1;
+    routes[0].weight[0] = 0.125F;
+    routes[0].weight[1] = 0.375F;
+    routes[0].weight[2] = 0.5F;
+    routes[1].count = 1;
+    routes[1].expert[0] = 2;
+    routes[1].weight[0] = 1.0F;
+    routes[2].count = 4;
+    routes[2].expert[0] = 0;
+    routes[2].expert[1] = 3;
+    routes[2].expert[2] = 0;
+    routes[2].expert[3] = 3;
+    routes[2].weight[0] = 0.2F;
+    routes[2].weight[1] = 0.3F;
+    routes[2].weight[2] = 0.1F;
+    routes[2].weight[3] = 0.4F;
+    routes[3].count = 2;
+    routes[3].expert[0] = 1;
+    routes[3].expert[1] = 1;
+    routes[3].weight[0] = 1.0F;
+    routes[3].weight[1] = -1.0F;
+    routes[4].count = 0;
+
+    for (std::size_t active_tokens = 1; active_tokens <= tokens; ++active_tokens) {
+        const std::span<const float> active_input(input.data(), active_tokens * hidden);
+        const std::span<const Route> active_routes(routes.data(), active_tokens);
+        MoeWorkspace reference_workspace(active_tokens, hidden, intermediate, 1);
+        std::vector<float> reference(active_tokens * hidden);
+        check(reference_moe_forward(model, active_input, active_tokens, active_routes, reference,
+                                    reference_workspace),
+              "multi-token reference forward");
+        std::vector<float> baseline(active_tokens * hidden);
+        for (const std::size_t threads : {1U, 2U, 4U, 8U}) {
+            MoeWorkspace workspace(active_tokens, hidden, intermediate, threads);
+            std::vector<float> actual(active_tokens * hidden);
+            check(workspace.thread_count() == threads, "multi-token requested thread count");
+            check(gated_mlp_forward(model, active_input, active_tokens, active_routes, actual,
+                                    workspace),
+                  "multi-token optimized forward");
+            check_tokens(reference, actual, hidden);
+            if (threads == 1U) {
+                baseline = actual;
+            } else {
+                check(actual == baseline, "multi-token thread consistency");
+            }
+        }
+        if (active_tokens >= 4U) {
+            for (std::size_t index = 3U * hidden; index < 4U * hidden; ++index) {
+                check(reference[index] == 0.0F, "cancelled route output");
+            }
+        }
+        if (active_tokens == 5U) {
+            for (std::size_t index = 4U * hidden; index < 5U * hidden; ++index) {
+                check(reference[index] == 0.0F, "empty route output");
+            }
+        }
+    }
+}
+
 void test_pool_generations() {
     using Counts = std::array<std::atomic<unsigned>, 37>;
     Counts counts{};
@@ -354,6 +468,7 @@ int main() {
         test_small_forward_and_routing();
         test_shape_matrix_and_batch_sizes();
         test_thread_count_consistency();
+        test_multi_token_routing_and_threads();
         std::cout << "minimum per-token cosine=" << std::setprecision(12) << minimum_cosine << '\n';
         std::cout << "all iq1s_moe tests passed\n";
         return 0;

@@ -52,6 +52,12 @@ weight = fp16_to_fp32(d) * (2 * selector + 1) * (grid_value ± 1/8)
 
 The standalone functions `quantize_activations` and `quantize_activations_bf16` in `iq1s_moe/activations.hpp` write one 32-byte-aligned `Int8ActivationBlock` per 256 values. The scale is the absolute maximum divided by 127. The block records the sum of its signed integer values. Pass `cpu_has_avx2_fma()` for the SIMD flag or `false` for scalar conversion.
 
+## v2 execution architecture
+
+The optimized forward path builds a fixed-size active-token list for every expert. Duplicate expert IDs are reduced to one route weight before computation, and tokens whose summed weight is zero are skipped. Gate and up rows use a five-token micro-kernel. It decodes each IQ1_S row once and keeps up to five dot-product accumulators live while traversing the row. The down rows use the same interface. Both the AVX2+FMA and VEX AVX-VNNI kernels implement this multi-token path.
+
+Gate/up and down are dispatched as independent expert-by-output-row tiles of 64 rows. Each task writes a disjoint expert scratch slice, so the hot path has no locks or per-call allocations. The persistent pool can therefore distribute many more tasks than there are experts, including 12, 16 and 20 thread configurations. The unit tests exercise M=1..5 with 1, 2, 4 and 8 threads, repeated expert IDs, different experts, cancelled weights and empty routes.
+
 ## Benchmark
 
 ```sh
@@ -60,6 +66,22 @@ The standalone functions `quantize_activations` and `quantize_activations_bf16` 
 
 The fixed shape is `H=7168, I=1536, top_k=8`. The program reports the selected path on stderr and CSV on stdout. One untimed call warms the pool and code before each measurement. The warm case reuses one model. The rotating case visits separately allocated copies in order, starting with a different copy from the warm-up. It approximates cold weights without flushing caches. The timed iteration count is at least the number of sets.
 
+The following comparison was measured on the current four-vCPU machine with the exact command above. Both builds selected AVX2+FMA because this VM does not expose AVX-VNNI. Values are `total_ms` for the `cold-4` rows. The baseline is commit `2f593fb` and v2 is the current tree.
+
+| M | Threads | Baseline ms | v2 ms | Speedup |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1 | 30.096 | 31.079 | 0.97x |
+| 1 | 2 | 18.724 | 17.620 | 1.06x |
+| 1 | 4 | 9.388 | 9.449 | 0.99x |
+| 4 | 1 | 120.141 | 39.439 | 3.05x |
+| 4 | 2 | 74.442 | 22.459 | 3.31x |
+| 4 | 4 | 38.441 | 12.444 | 3.09x |
+| 5 | 1 | 154.157 | 47.335 | 3.26x |
+| 5 | 2 | 94.174 | 26.985 | 3.49x |
+| 5 | 4 | 48.978 | 14.882 | 3.29x |
+
+Across the three cold-4 thread settings, M=4 averages 3.13x and M=5 averages 3.33x. M=1 has no reuse opportunity and remains within measurement noise. The legacy `GB_per_s` column still counts logical routed expert reads as `bytes_per_expert * top_k * M`. With v2, the same weight bytes are loaded once per active-token batch, so that column is a logical comparison metric rather than a hardware traffic counter.
+
 | Column | Meaning |
 | --- | --- |
 | `total_ms` | Mean wall time of one complete batch forward |
@@ -67,4 +89,4 @@ The fixed shape is `H=7168, I=1536, top_k=8`. The program reports the selected p
 | `GB_per_s` | `6,451,200 * 8 * M / (total_ms * 1e6)` in decimal GB/s of logical weight reads |
 | `min_cosine` | Lowest token cosine for the final output against the scalar result. Values below 0.9995 fail the run. |
 
-Effective bandwidth counts repeated reads for every token, including cache hits. Hardware DRAM traffic requires separate counters. See [the measured comparison](HANDOFF.md#benchmark) and the [baseline](bench/results/avx2-before.csv) and [optimized](bench/results/avx2-after.csv) CSV files.
+Effective bandwidth counts repeated reads for every token, including cache hits. Hardware DRAM traffic requires separate counters. See the measured comparison in [HANDOFF.md](HANDOFF.md#v2-本机会话结果). Benchmark CSV files are intentionally ignored and can be regenerated with the command above.
