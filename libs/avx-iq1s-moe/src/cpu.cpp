@@ -3,6 +3,7 @@
 #include "iq1s_moe/moe.hpp"
 
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+#include <immintrin.h>
 #if defined(_MSC_VER)
 #include <intrin.h>
 #else
@@ -37,15 +38,7 @@ void cpuid(unsigned int leaf, unsigned int subleaf, unsigned int &eax,
     if ((ecx & (1U << 27U)) == 0U || (ecx & (1U << 28U)) == 0U) {
         return false;
     }
-#if defined(_MSC_VER)
-    const unsigned __int64 xcr0 = _xgetbv(0);
-#else
-    unsigned int xcr0_low = 0;
-    unsigned int xcr0_high = 0;
-    __asm__ volatile("xgetbv" : "=a"(xcr0_low), "=d"(xcr0_high) : "c"(0));
-    const unsigned long long xcr0 = (static_cast<unsigned long long>(xcr0_high) << 32U) | xcr0_low;
-#endif
-    return (xcr0 & 0x6U) == 0x6U;
+    return (_xgetbv(0) & 0x6U) == 0x6U;
 }
 #endif
 
@@ -102,6 +95,15 @@ SimdPath selected_simd_path() noexcept {
         return cpu_has_avx2_fma() ? SimdPath::Avx2Fma : SimdPath::Scalar;
     }();
     return path;
+}
+
+bool simd_path_available(SimdPath path) noexcept {
+    switch (path) {
+    case SimdPath::Scalar: return true;
+    case SimdPath::Avx2Fma: return selected_simd_path() != SimdPath::Scalar;
+    case SimdPath::AvxVnni: return selected_simd_path() == SimdPath::AvxVnni;
+    }
+    return false;
 }
 
 } // namespace iq1s_moe

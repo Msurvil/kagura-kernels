@@ -1,0 +1,47 @@
+cmake_minimum_required(VERSION 3.20)
+project(spec-kv-radix-tree VERSION 0.1.0 LANGUAGES CXX)
+
+option(SPEC_KV_BUILD_TESTS "Build tests" ON)
+option(SPEC_KV_BUILD_BENCH "Build benchmark" ON)
+option(SPEC_KV_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+function(spec_kv_warnings target)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /W4 /WX /permissive- /utf-8)
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
+  endif()
+endfunction()
+
+add_library(spec_kv STATIC src/page_pool.cpp src/radix_tree.cpp src/spec_session.cpp)
+target_include_directories(spec_kv PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_features(spec_kv PUBLIC cxx_std_20)
+spec_kv_warnings(spec_kv)
+
+if(SPEC_KV_ENABLE_SANITIZERS)
+  if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    message(FATAL_ERROR "Combined ASan and UBSan require GCC or Clang with the GNU driver")
+  endif()
+  target_compile_options(spec_kv PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer
+                                       -fno-sanitize-recover=all)
+  target_link_options(spec_kv PUBLIC -fsanitize=address,undefined)
+endif()
+
+function(spec_kv_executable target source)
+  add_executable(${target} ${source})
+  target_link_libraries(${target} PRIVATE spec_kv)
+  spec_kv_warnings(${target})
+endfunction()
+
+if(SPEC_KV_BUILD_TESTS)
+  enable_testing()
+  spec_kv_executable(spec_kv_tests tests/test_spec_kv.cpp)
+  spec_kv_executable(spec_kv_fuzz tests/fuzz_radix_tree.cpp)
+  add_test(NAME spec_kv_tests COMMAND spec_kv_tests)
+  add_test(NAME spec_kv_fuzz COMMAND spec_kv_fuzz)
+endif()
+
+if(SPEC_KV_BUILD_BENCH)
+  spec_kv_executable(bench_radix_tree bench/bench_radix_tree.cpp)
+endif()

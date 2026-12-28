@@ -12,14 +12,33 @@ Clean-room MIT low-level inference primitives, SIMD micro-kernels, async slab I/
 
 ```text
 kagura-kernels/
-├── LICENSE                 # MIT License
+├── LICENSE                      # MIT License
 ├── README.md
 └── libs/
-    ├── avx-iq1s-moe/       # CPU AVX2 / AVX-VNNI 1-bit block-quantized MoE micro-kernels
-    ├── win-iocp-slab-bench/# Cross-platform async Direct-IO / Win32 IOCP random slab reader & benchmark
-    ├── moe-tier-cache-sim/ # Multi-tier MoE expert cache policy & prefetch simulator
-    ├── spec-kv-radix-tree/ # Prefix KV radix tree with speculative decode rollback transactions
-    └── gguf-zero-copy-index/# Zero-copy multi-shard GGUF v3 tensor index & sector-aligned span planner
+    ├── avx-iq1s-moe/            # AVX2 / AVX-VNNI IQ1_S MoE micro-kernels + zero-copy ExpertView (v3)
+    ├── avx-iq2xxs-moe/          # AVX2 / AVX-VNNI 66B IQ2_XXS MoE micro-kernels + ExpertView
+    ├── avx-iq4xs-moe/           # AVX2 / AVX-VNNI 136B IQ4_XS MoE micro-kernels + ExpertView
+    ├── avx-q4k-moe/             # AVX2 / AVX-VNNI 144B Q4_K MoE micro-kernels + ExpertView
+    ├── avx-q6k-lmhead/          # AVX2 / AVX-VNNI 210B Q6_K LM Head GEMV + streaming Top-K
+    ├── avx-q80-gemv/            # AVX2 / AVX-VNNI 34B Q8_0 tiled small-batch GEMV (M=1..16)
+    ├── simd-q8-quant/           # AVX2 / AVX-VNNI FP32/BF16 -> Q8_1 block quant + fused SwiGLU
+    ├── simd-dot-bf16-f16/       # AVX2 / FMA / F16C BF16/FP16 dot, GEMV, Softmax & LogSumExp
+    ├── simd-rmsnorm-rope/       # AVX2 / FMA fused RMSNorm + NeoX/GPT-J/YaRN RoPE
+    ├── moe-route-topk-simd/     # AVX2 softmax & grouped-sigmoid top-k MoE router
+    ├── kv-fp8-e4m3-pack/        # AVX2 OCP FP8 E4M3fn KV block pack/unpack & direct dot
+    ├── kv-block-compactor/      # Paged KV fragmentation analyzer & cycle-breaking CoW compactor
+    ├── spec-kv-radix-tree/      # Prefix KV radix tree with speculative decode rollback transactions
+    ├── gguf-zero-copy-index/    # Zero-copy GGUF v3 tensor index & 4 KiB sector-aligned span planner
+    ├── safetensors-zero-copy/   # Zero-copy SafeTensors parser, overlap verifier & 4 KiB read planner
+    ├── bpe-fast-trie/           # Double-Array Trie byte-level BPE encoder & streaming UTF-8 decoder
+    ├── sampler-warp-cpu/        # Zero-alloc deterministic CPU sampler (top-k/p, min-p, DRY, XTC, Philox)
+    ├── structured-json-dfa/     # Zero-alloc JSON Schema DFA & trie-pruned token bitmask generator
+    ├── ring-arena-allocator/    # Aligned FrameArena, RingScratch & generational SlabPool
+    ├── win-shm-ring-ipc/        # Cross-platform POSIX/Win32 lock-free SPSC shared-memory ring IPC
+    ├── lockfree-spsc-telemetry/ # Lock-free SPSC telemetry ring + fixed-memory HDR latency histogram
+    ├── async-prefetch-scheduler/# MoE layer-ahead prefetch predictor & I/O-compute overlap simulator
+    ├── win-iocp-slab-bench/     # Cross-platform async Direct-IO / Win32 IOCP random slab reader & bench
+    └── moe-tier-cache-sim/      # Multi-tier MoE expert cache policy & prefetch simulator
 ```
 
 > Modules under `libs/` are added incrementally as each standalone library passes unit, sanitizer, and hardware benchmarks.

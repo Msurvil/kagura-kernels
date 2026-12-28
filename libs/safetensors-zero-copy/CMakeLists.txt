@@ -1,0 +1,58 @@
+cmake_minimum_required(VERSION 3.21)
+project(safetensors-zero-copy VERSION 1.0.0 LANGUAGES CXX)
+
+option(SAFETENSORS_BUILD_BENCHMARKS "Build the standalone microbenchmark" ${PROJECT_IS_TOP_LEVEL})
+option(SAFETENSORS_SANITIZE "Enable ASan and UBSan with GCC or Clang" OFF)
+
+function(safetensors_configure target)
+    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow)
+    endif()
+    if(SAFETENSORS_SANITIZE)
+        if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+            message(FATAL_ERROR "SAFETENSORS_SANITIZE requires GCC or Clang with ASan and UBSan")
+        endif()
+        target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+        target_link_options(${target} PUBLIC -fsanitize=address,undefined)
+    endif()
+endfunction()
+
+add_library(safetensors-zero-copy STATIC src/parser.cpp src/planner.cpp)
+add_library(safetensors::zero_copy ALIAS safetensors-zero-copy)
+target_compile_features(safetensors-zero-copy PUBLIC cxx_std_20)
+target_include_directories(safetensors-zero-copy PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+safetensors_configure(safetensors-zero-copy)
+
+if(PROJECT_IS_TOP_LEVEL)
+    include(CTest)
+    if(BUILD_TESTING)
+        foreach(suite IN ITEMS parser planner mutations)
+            add_executable(test_${suite} tests/${suite}.cpp)
+            target_link_libraries(test_${suite} PRIVATE safetensors::zero_copy)
+            safetensors_configure(test_${suite})
+            add_test(NAME ${suite} COMMAND test_${suite})
+        endforeach()
+        set_tests_properties(mutations PROPERTIES TIMEOUT 2)
+    endif()
+
+    include(GNUInstallDirs)
+    set_target_properties(safetensors-zero-copy PROPERTIES EXPORT_NAME zero_copy)
+    install(TARGETS safetensors-zero-copy EXPORT safetensorsTargets)
+    install(DIRECTORY include/ DESTINATION include)
+    install(EXPORT safetensorsTargets NAMESPACE safetensors::
+        FILE safetensors-zero-copyConfig.cmake
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/safetensors-zero-copy)
+    install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/safetensors-zero-copy)
+endif()
+
+if(SAFETENSORS_BUILD_BENCHMARKS)
+    add_executable(bench_safetensors bench/bench_safetensors.cpp)
+    target_include_directories(bench_safetensors PRIVATE tests)
+    target_link_libraries(bench_safetensors PRIVATE safetensors::zero_copy)
+    safetensors_configure(bench_safetensors)
+endif()

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(avx-iq1s-moe VERSION 0.2.0 LANGUAGES CXX)
+project(avx-iq1s-moe VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -21,6 +21,7 @@ endfunction()
 
 add_library(iq1s_moe STATIC
     src/iq1s.cpp
+    src/expert.cpp
     src/moe.cpp
     src/activations.cpp
     src/avx2.cpp
@@ -32,7 +33,7 @@ target_compile_features(iq1s_moe PUBLIC cxx_std_20)
 target_link_libraries(iq1s_moe PRIVATE Threads::Threads)
 iq1s_warnings(iq1s_moe)
 
-# Keep CPUID, the scalar fallback and all callers free of extended ISA flags.
+# Keep AVX flags confined to the SIMD translation units.
 if(MSVC)
     set(avx2_flags /arch:AVX2)
     set(vnni_flags /arch:AVX2)
@@ -43,6 +44,8 @@ if(MSVC)
         list(APPEND vnni_flags /clang:-mavxvnni)
     endif()
 else()
+    # Enable the XGETBV intrinsic, guarded by the CPUID OSXSAVE check.
+    set_source_files_properties(src/cpu.cpp PROPERTIES COMPILE_OPTIONS -mxsave)
     set(avx2_flags -mavx2 -mfma)
     set(vnni_flags -mavx2 -mavxvnni)
 endif()
@@ -81,6 +84,11 @@ if(BUILD_TESTING)
     endif()
     iq1s_warnings(iq1s_moe_tests)
     add_test(NAME iq1s_moe_unit COMMAND iq1s_moe_tests)
+
+    add_executable(iq1s_expert_tests tests/test_expert.cpp tests/allocations.cpp)
+    target_link_libraries(iq1s_expert_tests PRIVATE iq1s_moe)
+    iq1s_warnings(iq1s_expert_tests)
+    add_test(NAME iq1s_expert_view COMMAND iq1s_expert_tests)
 endif()
 
 add_executable(iq1s_moe_bench bench/bench_moe.cpp)

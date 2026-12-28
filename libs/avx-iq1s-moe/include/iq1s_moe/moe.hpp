@@ -70,8 +70,38 @@ private:
 inline constexpr std::size_t kMaxTopK = 8;
 enum class SimdPath { Scalar, Avx2Fma, AvxVnni };
 [[nodiscard]] SimdPath selected_simd_path() noexcept;
+[[nodiscard]] bool simd_path_available(SimdPath path) noexcept;
 [[nodiscard]] bool cpu_has_avx2_fma() noexcept;
 [[nodiscard]] bool cpu_has_avx_vnni() noexcept;
+
+// Borrowed IQ1_S rows. Gate/up are [inter_dim, hidden_dim], down is
+// [hidden_dim, inter_dim]. Strides count blocks, including any row padding.
+// The caller must keep all rows readable for the duration of the call.
+struct ExpertView {
+    const IQ1SBlock *gate = nullptr;
+    const IQ1SBlock *up = nullptr;
+    const IQ1SBlock *down = nullptr;
+    std::size_t hidden_dim = 0;
+    std::size_t inter_dim = 0;
+    std::size_t gate_stride = hidden_dim / kBlockWeights;
+    std::size_t up_stride = hidden_dim / kBlockWeights;
+    std::size_t down_stride = inter_dim / kBlockWeights;
+
+    [[nodiscard]] bool valid() const noexcept;
+};
+
+// Includes internal alignment for any byte address and all backends.
+// Returns zero for invalid dimensions, zero batch size or size overflow.
+[[nodiscard]] std::size_t scratch_bytes(std::size_t hidden_dim, std::size_t inter_dim,
+                                        std::size_t max_batch) noexcept;
+
+// Run one expert on a contiguous batch of FP32 rows [tokens, hidden_dim].
+// Use separate input, output and scratch buffers. No allocation or pool.
+// Invalid arguments or an unavailable path return false before any writes.
+[[nodiscard]] bool expert_forward(const ExpertView &expert, std::span<const float> input,
+                                  std::size_t tokens, std::span<float> output,
+                                  std::span<std::byte> scratch,
+                                  SimdPath path = selected_simd_path()) noexcept;
 
 struct Route {
     std::array<std::uint32_t, kMaxTopK> expert{};

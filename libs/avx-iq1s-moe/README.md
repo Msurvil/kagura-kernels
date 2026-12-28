@@ -1,6 +1,6 @@
 # avx-iq1s-moe
 
-A self-contained MIT-licensed C++20 library for a gated sparse Mixture-of-Experts MLP on x86-64. It consumes IQ1_S weights and FP32 or BF16 activations. A caller-owned workspace holds scratch buffers and a persistent thread pool. The forward path makes no heap allocations.
+A self-contained MIT-licensed C++20 library for a gated sparse Mixture-of-Experts MLP on x86-64. It consumes IQ1_S weights and FP32 or BF16 activations. The routed API uses a persistent thread pool. The v3 `ExpertView` API runs one expert directly on borrowed weights and caller-supplied scratch. Neither forward path allocates on the heap.
 
 ## Build and test
 
@@ -9,14 +9,48 @@ Use CMake 3.20 or newer, Ninja and a C++20 compiler. The library links the platf
 ```sh
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-release -j2
-ctest --test-dir build-release --output-on-failure -V
+ctest --test-dir build-release -j2 --output-on-failure -V
 ```
 
 For Linux Clang, use a fresh build directory and add `-DCMAKE_CXX_COMPILER=clang++`. For Windows, run the same three commands in a Visual Studio x64 Native Tools prompt. [HANDOFF.md](HANDOFF.md) includes the sanitizer builds, Windows checks and native AVX-VNNI acceptance procedure.
 
-The build probes `_mm256_dpbusd_avx_epi32` from `<immintrin.h>`. This spelling requests the VEX encoding. The similarly named `_mm256_dpbusd_epi32` can require AVX-512VL and AVX-512VNNI. Only the SIMD translation units receive ISA flags. MSVC uses `/arch:AVX2`, GCC and Clang use `-mavx2 -mfma` for AVX2 and `-mavx2 -mavxvnni` for AVX-VNNI. If the probe fails, the build omits the VNNI kernel. To exercise this configuration explicitly, add `-DIQ1S_ENABLE_AVXVNNI=OFF`.
+The build probes `_mm256_dpbusd_avx_epi32` from `<immintrin.h>`. This spelling requests the VEX encoding. The similarly named `_mm256_dpbusd_epi32` can require AVX-512VL and AVX-512VNNI. Only the SIMD translation units receive AVX flags. GCC and Clang use `-mxsave` in CPU detection for the guarded `_xgetbv` intrinsic. MSVC uses `/arch:AVX2`, GCC and Clang use `-mavx2 -mfma` for AVX2 and `-mavx2 -mavxvnni` for AVX-VNNI. If the probe fails, the build omits the VNNI kernel. To exercise this configuration explicitly, add `-DIQ1S_ENABLE_AVXVNNI=OFF`.
 
-## Forward API
+## v3 single-expert API
+
+Use `ExpertView` when the caller already owns the IQ1_S matrices and groups tokens by expert. Each `expert_forward` call computes `down(SiLU(gate(x)) * up(x))` for M FP32 input rows. The caller handles routing and any weighted reduction across experts.
+
+```cpp
+#include <iq1s_moe/moe.hpp>
+#include <vector>
+
+struct Batch {
+    std::size_t tokens;
+    std::span<const float> input;
+    std::span<float> output;
+};
+
+bool run_batches(const iq1s_moe::IQ1SBlock *gate, const iq1s_moe::IQ1SBlock *up,
+                 const iq1s_moe::IQ1SBlock *down, std::span<const Batch> batches) {
+    constexpr std::size_t H = 5120, I = 2304, max_batch = 8;
+    const iq1s_moe::ExpertView expert{gate, up, down, H, I};
+    if (!expert.valid()) return false;
+    std::vector<std::byte> scratch(iq1s_moe::scratch_bytes(H, I, max_batch));
+    for (const auto &batch : batches) {
+        if (!iq1s_moe::expert_forward(expert, batch.input, batch.tokens,
+                                      batch.output, scratch)) return false;
+    }
+    return true;
+}
+```
+
+- H and I must be positive multiples of 256. Gate and up have shape `[I, H]`, down has shape `[H, I]`. The five-field initializer assumes packed rows. For padding, append `gate_stride, up_stride, down_stride` to the initializer. Strides are in **IQ1SBlock units** and must be at least `H/256, H/256, I/256` respectively.
+- `valid()` checks dimensions, non-null pointers, natural block alignment, strides and representable row offsets. The caller must provide at least `(rows - 1) * stride + columns / 256` readable blocks per pointer. Raw pointers carry no length. Keep the blocks alive and unchanged during each call. Changes between calls are visible immediately.
+- Provide separate row-major input and output spans of at least `M * H` floats each. Use a separate scratch buffer per concurrent call. `scratch_bytes(H, I, max_batch)` includes alignment padding and returns zero for invalid sizes or overflow. A buffer of that many bytes works at any byte address for all backends and all positive M up to `max_batch`. At 5120 × 2304 and M=8 it takes 119,839 bytes. The VNNI path reuses the same storage for packed input and intermediate activations.
+- The default path is `selected_simd_path()`. To select a backend, pass `SimdPath::Scalar`, `SimdPath::Avx2Fma` or `SimdPath::AvxVnni` after `scratch`. Check `simd_path_available(path)` for both build and CPU support. Invalid views, zero tokens, short spans and unavailable paths return `false` before writing output or scratch.
+- The kernels process up to five tokens per group. M=8 uses groups of five and three. CTest checks every available backend at M=1, 2, 4, 5 and 8 against the routed scalar reference, including padded rows, both large MoE shapes and a count of ordinary and aligned C++ allocations.
+
+## Routed forward API
 
 Include `iq1s_moe/moe.hpp` and link the CMake target `iq1s_moe`. This example runs a preloaded model with one token routed to expert zero.
 
@@ -58,15 +92,43 @@ The optimized forward path builds a fixed-size active-token list for every exper
 
 Gate/up and down are dispatched as independent expert-by-output-row tiles of 64 rows. Each task writes a disjoint expert scratch slice, so the hot path has no locks or per-call allocations. The persistent pool can therefore distribute many more tasks than there are experts, including 12, 16 and 20 thread configurations. The unit tests exercise M=1..5 with 1, 2, 4 and 8 threads, repeated expert IDs, different experts, cancelled weights and empty routes.
 
-## Benchmark
+## v3 ExpertView benchmark
+
+```sh
+./build-release/iq1s_moe_bench --shape all --M 1,4,5,8 --iterations 8
+./build-release/iq1s_moe_bench --shape 5120x2304 --iterations 8
+```
+
+`--shape HxI` selects one shape. `--shape all` runs the three shapes below. Each available path runs on one thread with one warm expert. Weight setup, allocation, a warm-up call and output checks are outside the timed loop. Each row gives the mean time for **one expert processing the full M-token batch**, including activation quantization where applicable. Speedup divides the scalar time by the SIMD time for the same shape and M.
+
+Effective GB/s counts one logical weight read per token, using `3 * H * I / 256 * 50 * M / (ms_per_expert * 1e6)`. Weight reuse within each group reduces actual traffic. The benchmark checks every token against scalar and fails below 0.9995 cosine.
+
+Measured on a four-vCPU Linux x86-64 VM reporting AMD Ryzen 7 5800X, GCC 13.3, Release `-O3`, eight timed iterations. The VM exposed AVX2+FMA and lacked AVX-VNNI. The [raw CSV](bench/results/v3-expert-view.csv) includes checksums and per-batch minimum cosines.
+
+| H × I | M | Scalar ms/expert | AVX2+FMA ms/expert | AVX2+FMA GB/s | Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 7168 × 1536 | 1 | 27.237 | 4.369 | 1.476 | 6.23× |
+| 7168 × 1536 | 4 | 105.668 | 5.641 | 4.574 | 18.73× |
+| 7168 × 1536 | 5 | 131.071 | 6.521 | 4.947 | 20.10× |
+| 7168 × 1536 | 8 | 194.999 | 9.991 | 5.165 | 19.52× |
+| 2048 × 1024 | 1 | 4.487 | 0.721 | 1.704 | 6.22× |
+| 2048 × 1024 | 4 | 17.351 | 0.982 | 5.007 | 17.67× |
+| 2048 × 1024 | 5 | 21.675 | 1.151 | 5.336 | 18.83× |
+| 2048 × 1024 | 8 | 34.838 | 1.974 | 4.979 | 17.65× |
+| 5120 × 2304 | 1 | 25.188 | 4.044 | 1.709 | 6.23× |
+| 5120 × 2304 | 4 | 98.651 | 5.485 | 5.041 | 17.99× |
+| 5120 × 2304 | 5 | 122.270 | 6.161 | 5.609 | 19.85× |
+| 5120 × 2304 | 8 | 196.367 | 10.771 | 5.134 | 18.23× |
+
+## Routed benchmark and historical v2 results
 
 ```sh
 ./build-release/iq1s_moe_bench --M 1,4,5 --threads 1,2,4 --cold-sets 4 --iterations 8
 ```
 
-The fixed shape is `H=7168, I=1536, top_k=8`. The program reports the selected path on stderr and CSV on stdout. One untimed call warms the pool and code before each measurement. The warm case reuses one model. The rotating case visits separately allocated copies in order, starting with a different copy from the warm-up. It approximates cold weights without flushing caches. The timed iteration count is at least the number of sets.
+Without `--shape`, the fixed shape is `H=7168, I=1536, top_k=8`. The program reports the selected path on stderr and CSV on stdout. One untimed call warms the pool and code before each measurement. The warm case reuses one model. The rotating case visits separately allocated copies in order, starting with a different copy from the warm-up. It approximates cold weights without flushing caches. The timed iteration count is at least the number of sets.
 
-The following comparison was measured on the current four-vCPU machine with the exact command above. Both builds selected AVX2+FMA because this VM does not expose AVX-VNNI. Values are `total_ms` for the `cold-4` rows. The baseline is commit `2f593fb` and v2 is the current tree.
+The following comparison was measured on a four-vCPU VM with the exact command above. Both builds selected AVX2+FMA because the VM lacked AVX-VNNI. Values are `total_ms` for the `cold-4` rows. The baseline is commit `2f593fb` and v2 is commit `6429bb0`.
 
 | M | Threads | Baseline ms | v2 ms | Speedup |
 | ---: | ---: | ---: | ---: | ---: |
@@ -89,4 +151,4 @@ Across the three cold-4 thread settings, M=4 averages 3.13x and M=5 averages 3.3
 | `GB_per_s` | `6,451,200 * 8 * M / (total_ms * 1e6)` in decimal GB/s of logical weight reads |
 | `min_cosine` | Lowest token cosine for the final output against the scalar result. Values below 0.9995 fail the run. |
 
-Effective bandwidth counts repeated reads for every token, including cache hits. Hardware DRAM traffic requires separate counters. See the measured comparison in [HANDOFF.md](HANDOFF.md#v2-本机会话结果). Benchmark CSV files are intentionally ignored and can be regenerated with the command above.
+Effective bandwidth counts repeated reads for every token, including cache hits. Hardware DRAM traffic requires separate counters. See the measured comparison in [HANDOFF.md](HANDOFF.md#v2-本机会话结果). The command above regenerates the routed CSV on stdout.
