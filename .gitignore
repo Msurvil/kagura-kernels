@@ -1,0 +1,31 @@
+# Build directories
+build/
+build-*/
+out/
+cmake-build-*/
+.vs/
+
+# Compiled outputs
+*.obj
+*.o
+*.a
+*.lib
+*.so
+*.dll
+*.dylib
+*.exe
+*.pdb
+*.ilk
+*.exp
+
+# Rust / Python / Editors
+target/
+__pycache__/
+*.pyc
+.pytest_cache/
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
