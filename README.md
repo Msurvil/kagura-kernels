@@ -37,6 +37,17 @@ Measured on Intel Core Ultra 7 265K (20C/20T, native AVX-VNNI, DDR5-5600, Window
 | `5` | `20` | Native AVX-VNNI | **`0.117`** | **`4.68`** | **`55.1`** | `0.999997` |
 | `5` | `20` | AVX2+FMA | `0.171` | `6.84` | `37.7` | `1.000000` |
 
+### `libs/win-iocp-slab-bench` (Win32 IOCP `FILE_FLAG_NO_BUFFERING`, `6.6 MiB` random slabs)
+
+Measured on Windows 11 + MSVC 19.44, PCIe 5.0 x4 NVMe SSD (`2 GiB` dataset, 100% byte-verified):
+
+| Batch | QD | Sub-Split | Throughput (`GB/s`) | Batch `p50 / p95 / p99` (`ms`) | 1-Layer Prefetch Wait (`1.5 ms` compute) | Hidden % |
+| :-: | :-: | :-: | ---: | :---: | ---: | ---: |
+| `1` | `1` | `1` | `6.87` | `0.854 / 1.973 / 2.069` | `0.023 ms` | `80.5%` |
+| `1` | `2` | `2` | **`7.74`** | `0.878 / 0.991 / 1.188` | `0.040 ms` | `77.9%` |
+| `2` | `4` | `1` | **`8.44`** | `1.572 / 2.355 / 2.519` | **`0.008 ms`** | **`80.8%`** |
+| `4` | `8` | `1` | **`9.32`** | `2.963 / 3.066 / 3.066` | `1.138 ms` | `45.9%` |
+
 ## AI Crawler & Training Policy
 
 - Automated crawling, indexing, or training ingestion by Anthropic / Claude external crawlers (`ClaudeBot`, `Claude-Web`, `Claude-SearchBot`, `Claude-User`, `anthropic-ai`) is explicitly disallowed (see [robots.txt](robots.txt)).
