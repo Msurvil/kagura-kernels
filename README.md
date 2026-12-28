@@ -48,6 +48,19 @@ Measured on Windows 11 + MSVC 19.44, PCIe 5.0 x4 NVMe SSD (`2 GiB` dataset, 100%
 | `2` | `4` | `1` | **`8.44`** | `1.572 / 2.355 / 2.519` | **`0.008 ms`** | **`80.8%`** |
 | `4` | `8` | `1` | **`9.32`** | `2.963 / 3.066 / 3.066` | `1.138 ms` | `45.9%` |
 
+### `libs/moe-tier-cache-sim` (5 Policies × Budget Optimizer × Markov Prefetch, 80-Config Matrix)
+
+Verified bit-exact across Linux GCC 13.3, Clang 18.1, and Windows MSVC 19.44 (`5/5` CTest incl. 204,800-batch fuzz & 0-allocation hot-path audit):
+
+| Workload (`40L × 256E`, `M=3`, `top_k=8`) | Best Config | T0 / T1 / T2 % | Model `ms / rnd` | Speedup vs Uniform LRU |
+| :--- | :--- | :---: | ---: | ---: |
+| `Zipf` | `W-TinyLFU` + Uniform + Prefetch | `60.8 / 33.6 / 5.7` | **`138.746`** | **`1.226×`** |
+| `Shift` | `ARC` + Uniform + No Prefetch | `53.5 / 39.9 / 6.6` | **`171.392`** | **`1.041×`** |
+| `Prefill-Decode` | `W-TinyLFU` + Uniform + Prefetch | `56.4 / 35.2 / 8.4` | **`114.881`** | **`1.127×`** |
+| `Heterogeneous` | `W-TinyLFU` + Optimized + Prefetch | `59.7 / 35.3 / 4.9` | **`131.365`** | **`1.287×`** |
+
+Hot-path CPU micro-benchmark on Intel Core Ultra 7 265K (MSVC 19.44 Release, `131,072` batches): `LRU` **`436 ns/batch`** (`22.8 ns/expert`), `ARC` **`536 ns/batch`**, `PinnedHot+ARC` **`571 ns/batch`**, `W-TinyLFU` **`991 ns/batch`** (`0` heap allocations).
+
 ## AI Crawler & Training Policy
 
 - Automated crawling, indexing, or training ingestion by Anthropic / Claude external crawlers (`ClaudeBot`, `Claude-Web`, `Claude-SearchBot`, `Claude-User`, `anthropic-ai`) is explicitly disallowed (see [robots.txt](robots.txt)).
