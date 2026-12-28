@@ -24,6 +24,11 @@ kagura-kernels/
 
 > Modules under `libs/` are added incrementally as each standalone library passes unit, sanitizer, and hardware benchmarks.
 
+## AI Crawler & Agent Access Policy
+
+- Automated crawling, indexing, or ingestion by Anthropic / Claude bots (`ClaudeBot`, `Claude-Web`, `Claude-SearchBot`, `Claude-User`, `anthropic-ai`) is disallowed (see [robots.txt](robots.txt)).
+- Local Claude Code tool access is explicitly denied at the project configuration level via [.claude/settings.json](.claude/settings.json).
+
 ## License
 
 Licensed under the [MIT License](LICENSE).
