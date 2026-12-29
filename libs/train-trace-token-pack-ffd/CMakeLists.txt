@@ -1,0 +1,46 @@
+cmake_minimum_required(VERSION 3.21)
+project(train-trace-token-pack-ffd LANGUAGES CXX)
+
+option(TOKEN_PACK_SANITIZERS "Enable address and undefined behavior sanitizers" OFF)
+option(TOKEN_PACK_BENCHMARK "Build the packing benchmark" ${PROJECT_IS_TOP_LEVEL})
+
+if(WIN32)
+    add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+
+if(TOKEN_PACK_SANITIZERS)
+    if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+        message(FATAL_ERROR "TOKEN_PACK_SANITIZERS needs GCC or Clang with ASan and UBSan")
+    endif()
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer
+                        -fno-sanitize-recover=all)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+add_library(token_pack STATIC src/packing.cpp src/tensors.cpp)
+add_library(token_pack::token_pack ALIAS token_pack)
+target_include_directories(token_pack PUBLIC include)
+target_compile_features(token_pack PUBLIC cxx_std_20)
+set_target_properties(token_pack PROPERTIES CXX_EXTENSIONS OFF)
+if(MSVC)
+    target_compile_options(token_pack PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(token_pack PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+endif()
+
+if(PROJECT_IS_TOP_LEVEL)
+    include(CTest)
+    if(BUILD_TESTING)
+        foreach(test IN ITEMS packing reference oversize tensors attention determinism
+                              validation allocations)
+            add_executable(test_${test} tests/test_${test}.cpp)
+            target_link_libraries(test_${test} PRIVATE token_pack)
+            add_test(NAME ${test} COMMAND test_${test})
+        endforeach()
+    endif()
+endif()
+
+if(TOKEN_PACK_BENCHMARK)
+    add_executable(pack_ffd_bench bench/pack_ffd_bench.cpp)
+    target_link_libraries(pack_ffd_bench PRIVATE token_pack)
+endif()

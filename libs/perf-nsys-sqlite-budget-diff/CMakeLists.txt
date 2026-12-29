@@ -1,0 +1,42 @@
+cmake_minimum_required(VERSION 3.16)
+project(perf_nsys_sqlite_budget_diff LANGUAGES CXX)
+
+option(PERF_NSYS_BUILD_TESTS "Build tests" ON)
+option(PERF_NSYS_BUILD_BENCH "Build benchmark" ON)
+
+add_library(perf_nsys_sqlite_budget_diff
+  src/perf_nsys.cpp
+)
+target_include_directories(perf_nsys_sqlite_budget_diff PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_features(perf_nsys_sqlite_budget_diff PUBLIC cxx_std_20)
+if(MSVC)
+  target_compile_definitions(perf_nsys_sqlite_budget_diff PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_compile_options(perf_nsys_sqlite_budget_diff PRIVATE /W4)
+else()
+  target_compile_options(perf_nsys_sqlite_budget_diff PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(PERF_NSYS_BUILD_TESTS)
+  enable_testing()
+  function(add_perf_test name source)
+    add_executable(${name} ${source})
+    target_link_libraries(${name} PRIVATE perf_nsys_sqlite_budget_diff)
+    target_compile_features(${name} PRIVATE cxx_std_20)
+    add_test(NAME ${name} COMMAND ${name})
+  endfunction()
+  add_perf_test(test_categorizer tests/test_categorizer.cpp)
+  add_perf_test(test_csv tests/test_csv.cpp)
+  add_perf_test(test_sqlite tests/test_sqlite.cpp)
+  add_perf_test(test_budget tests/test_budget.cpp)
+  add_perf_test(test_malformed tests/test_malformed.cpp)
+  add_perf_test(test_accounting tests/test_accounting.cpp)
+  add_perf_test(test_determinism tests/test_determinism.cpp)
+  add_perf_test(test_hotpath tests/test_hotpath.cpp)
+endif()
+
+if(PERF_NSYS_BUILD_BENCH)
+  add_executable(budget_diff_bench bench/budget_diff_bench.cpp)
+  target_link_libraries(budget_diff_bench PRIVATE perf_nsys_sqlite_budget_diff)
+  target_compile_features(budget_diff_bench PRIVATE cxx_std_20)
+endif()
+

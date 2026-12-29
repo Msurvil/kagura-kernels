@@ -1,0 +1,52 @@
+cmake_minimum_required(VERSION 3.16)
+project(train_teacher_top64_collector VERSION 1.0.0 LANGUAGES CXX)
+
+option(TK64_AVX2 "Build the runtime-dispatched AVX2 selector on x86" ON)
+option(TK64_SANITIZE "Enable address and undefined behavior sanitizers" OFF)
+option(TK64_BENCHMARK "Build the throughput benchmark" ON)
+
+add_library(tk64 STATIC src/extract.cpp src/codec.cpp src/archive.cpp src/mapping.cpp)
+add_library(tk64::tk64 ALIAS tk64)
+target_include_directories(tk64 PUBLIC include)
+target_compile_features(tk64 PUBLIC cxx_std_20)
+set_target_properties(tk64 PROPERTIES CXX_EXTENSIONS OFF)
+
+if(TK64_AVX2 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64|i.86|x86)$"
+   AND NOT CMAKE_GENERATOR_PLATFORM MATCHES "ARM")
+    target_sources(tk64 PRIVATE src/avx2.cpp)
+    target_compile_definitions(tk64 PRIVATE TK64_HAS_AVX2)
+    if(MSVC)
+        set_source_files_properties(src/avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+    else()
+        set_source_files_properties(src/avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2")
+    endif()
+endif()
+
+if(MSVC)
+    target_compile_options(tk64 PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(tk64 PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+endif()
+
+if(TK64_SANITIZE)
+    if(MSVC)
+        message(FATAL_ERROR "TK64_SANITIZE requires a GCC or Clang driver with ASan and UBSan")
+    endif()
+    target_compile_options(tk64 PUBLIC -fsanitize=address,undefined -fno-sanitize-recover=all
+                                       -fno-omit-frame-pointer)
+    target_link_options(tk64 PUBLIC -fsanitize=address,undefined)
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    foreach(test IN ITEMS extract edges parity allocations roundtrip precision corrupt streaming)
+        add_executable(test_${test} tests/test_${test}.cpp)
+        target_link_libraries(test_${test} PRIVATE tk64::tk64)
+        add_test(NAME ${test} COMMAND test_${test})
+    endforeach()
+endif()
+
+if(TK64_BENCHMARK)
+    add_executable(top64_collector_bench bench/top64_collector_bench.cpp)
+    target_link_libraries(top64_collector_bench PRIVATE tk64::tk64)
+endif()
