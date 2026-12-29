@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.20)
+project(cpu-llc-scratch-arena VERSION 1.0.0 LANGUAGES CXX)
+
+option(LLC_SCRATCH_SANITIZERS "Enable address and undefined behavior checks" OFF)
+option(LLC_SCRATCH_BENCHMARK "Build the scratch and false sharing benchmark" ON)
+
+set(CMAKE_CXX_EXTENSIONS OFF)
+find_package(Threads REQUIRED)
+
+if(LLC_SCRATCH_SANITIZERS)
+    if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        message(FATAL_ERROR "The combined ASan/UBSan build requires GCC or Clang")
+    endif()
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer
+                        -fno-sanitize-recover=all)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+add_library(llc_scratch src/arena.cpp src/pool.cpp src/topology.cpp)
+add_library(llc_scratch::llc_scratch ALIAS llc_scratch)
+target_compile_features(llc_scratch PUBLIC cxx_std_20)
+target_include_directories(llc_scratch PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(llc_scratch PUBLIC Threads::Threads)
+
+function(scratch_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
+scratch_warnings(llc_scratch)
+
+include(CTest)
+if(BUILD_TESTING)
+    foreach(test IN ITEMS alignment bounds frames guards topology workers parity no_heap model)
+        add_executable(test_${test} tests/test_${test}.cpp)
+        target_link_libraries(test_${test} PRIVATE llc_scratch)
+        scratch_warnings(test_${test})
+        add_test(NAME ${test} COMMAND test_${test})
+    endforeach()
+endif()
+
+if(LLC_SCRATCH_BENCHMARK)
+    add_executable(llc_scratch_bench bench/llc_scratch_bench.cpp)
+    target_link_libraries(llc_scratch_bench PRIVATE llc_scratch)
+    scratch_warnings(llc_scratch_bench)
+endif()

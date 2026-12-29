@@ -1,0 +1,42 @@
+cmake_minimum_required(VERSION 3.20)
+project(desktop-jitter-canary-probe LANGUAGES CXX)
+
+option(JITTER_CANARY_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(JITTER_CANARY_BENCHMARK "Build the jitter canary benchmark" ON)
+
+find_package(Threads REQUIRED)
+add_library(jitter_canary src/probe.cpp src/timer.cpp)
+add_library(jitter_canary::jitter_canary ALIAS jitter_canary)
+target_include_directories(jitter_canary PUBLIC include)
+target_compile_features(jitter_canary PUBLIC cxx_std_20)
+target_link_libraries(jitter_canary PUBLIC Threads::Threads)
+
+if(MSVC)
+    target_compile_options(jitter_canary PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(jitter_canary PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(JITTER_CANARY_SANITIZERS)
+    if(MSVC)
+        message(FATAL_ERROR "The combined ASan and UBSan build requires GCC or Clang on Linux")
+    endif()
+    target_compile_options(jitter_canary PUBLIC -fsanitize=address,undefined
+        -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    target_link_options(jitter_canary PUBLIC -fsanitize=address,undefined)
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    foreach(name IN ITEMS configuration timing window parity aimd stability lifecycle concurrency allocations)
+        add_executable(test_${name} tests/test_${name}.cpp)
+        target_link_libraries(test_${name} PRIVATE jitter_canary::jitter_canary)
+        add_test(NAME ${name} COMMAND test_${name})
+        set_tests_properties(${name} PROPERTIES TIMEOUT 30)
+    endforeach()
+endif()
+
+if(JITTER_CANARY_BENCHMARK)
+    add_executable(jitter_canary_bench bench/jitter_canary_bench.cpp)
+    target_link_libraries(jitter_canary_bench PRIVATE jitter_canary::jitter_canary)
+endif()

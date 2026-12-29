@@ -1,0 +1,38 @@
+cmake_minimum_required(VERSION 3.20)
+project(win-wddm-vram-pressure-guard VERSION 1.0.0 LANGUAGES CXX)
+
+include(CTest)
+option(WDDM_BUILD_BENCHMARK "Build the deterministic replay benchmark" ON)
+option(WDDM_SANITIZERS "Enable address and undefined behavior sanitizers" OFF)
+
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(MSVC)
+    add_compile_options(/W4 /permissive-)
+else()
+    add_compile_options(-Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+endif()
+if(WDDM_SANITIZERS)
+    if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        message(FATAL_ERROR "WDDM_SANITIZERS requires GCC or Clang with ASan and UBSan")
+    endif()
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer
+                        -fno-sanitize-recover=all)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+add_library(wddm_guard STATIC src/budget.cpp src/guard.cpp)
+target_compile_features(wddm_guard PUBLIC cxx_std_20)
+target_include_directories(wddm_guard PUBLIC include)
+
+if(BUILD_TESTING)
+    foreach(name IN ITEMS budget trim cooldown boundaries feedback parity traces allocations)
+        add_executable(test_${name} tests/test_${name}.cpp)
+        target_link_libraries(test_${name} PRIVATE wddm_guard)
+        add_test(NAME ${name} COMMAND test_${name})
+    endforeach()
+endif()
+
+if(WDDM_BUILD_BENCHMARK)
+    add_executable(wddm_guard_bench bench/wddm_guard_bench.cpp)
+    target_link_libraries(wddm_guard_bench PRIVATE wddm_guard)
+endif()

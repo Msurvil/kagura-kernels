@@ -1,0 +1,58 @@
+cmake_minimum_required(VERSION 3.20)
+project(vnni-iq-zero-spill-dispatch LANGUAGES CXX)
+
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|x64)$")
+    message(FATAL_ERROR "This dispatcher requires an x86-64 target")
+endif()
+
+option(IQ_SANITIZE "Enable address and undefined behavior sanitizers" OFF)
+option(IQ_BENCHMARK "Build the throughput benchmark" ON)
+include(CTest)
+
+if(IQ_SANITIZE)
+    if(MSVC)
+        message(FATAL_ERROR "ASan + UBSan requires a GCC or Clang toolchain")
+    endif()
+    add_compile_definitions(IQ_SANITIZE)
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+add_library(vnni_iq STATIC src/codec.cpp src/cpu.cpp src/dispatch.cpp src/avx2.cpp src/vnni.cpp)
+target_include_directories(vnni_iq PUBLIC include)
+target_compile_features(vnni_iq PUBLIC cxx_std_20)
+if(BUILD_TESTING OR IQ_BENCHMARK)
+    target_compile_definitions(vnni_iq PRIVATE IQ_CONTROLS)
+endif()
+if(MSVC)
+    target_compile_options(vnni_iq PRIVATE /W4 /permissive-)
+    set_source_files_properties(src/avx2.cpp src/vnni.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+else()
+    target_compile_options(vnni_iq PRIVATE -Wall -Wextra -Wpedantic)
+    set_source_files_properties(src/avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mno-avx512f")
+    set_source_files_properties(src/vnni.cpp PROPERTIES COMPILE_OPTIONS "-mavxvnni;-mno-avx512f")
+endif()
+
+if(BUILD_TESTING)
+    foreach(name budget codec parity dispatch boundaries extrema backends allocations)
+        add_executable(test_${name} tests/test_${name}.cpp)
+        target_include_directories(test_${name} PRIVATE src)
+        target_link_libraries(test_${name} PRIVATE vnni_iq)
+        add_test(NAME ${name} COMMAND test_${name})
+    endforeach()
+endif()
+
+if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_OBJDUMP
+   AND CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT IQ_SANITIZE)
+    add_executable(test_codegen tests/test_codegen.cpp)
+    target_link_libraries(test_codegen PRIVATE vnni_iq)
+    add_test(NAME codegen COMMAND ${CMAKE_COMMAND}
+        -DOBJDUMP=${CMAKE_OBJDUMP} -DLIBRARY=$<TARGET_FILE:vnni_iq>
+        -DCHECKER=$<TARGET_FILE:test_codegen> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/codegen.cmake)
+endif()
+
+if(IQ_BENCHMARK)
+    add_executable(zero_spill_bench bench/zero_spill_bench.cpp)
+    target_include_directories(zero_spill_bench PRIVATE src)
+    target_link_libraries(zero_spill_bench PRIVATE vnni_iq)
+endif()
