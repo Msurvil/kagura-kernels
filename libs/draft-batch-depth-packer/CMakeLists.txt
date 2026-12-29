@@ -1,0 +1,38 @@
+cmake_minimum_required(VERSION 3.20)
+project(draft-batch-depth-packer LANGUAGES CXX)
+
+option(DRAFT_BATCH_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(DRAFT_BATCH_BENCHMARK "Build the batch packing benchmark" ON)
+
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(MSVC)
+    add_compile_options(/W4 /permissive-)
+else()
+    add_compile_options(-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
+endif()
+
+if(DRAFT_BATCH_SANITIZERS)
+    if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        message(FATAL_ERROR "The combined sanitizer build requires GCC or Clang on Linux")
+    endif()
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+add_library(draft_batch_depth_packer STATIC src/budget.cpp src/packer.cpp)
+target_include_directories(draft_batch_depth_packer PUBLIC include)
+target_compile_features(draft_batch_depth_packer PUBLIC cxx_std_20)
+
+include(CTest)
+if(BUILD_TESTING)
+    foreach(test_name IN ITEMS layout budget optimality verdicts padding boundaries parity allocations)
+        add_executable(test_${test_name} tests/test_${test_name}.cpp)
+        target_link_libraries(test_${test_name} PRIVATE draft_batch_depth_packer)
+        add_test(NAME ${test_name} COMMAND test_${test_name})
+    endforeach()
+endif()
+
+if(DRAFT_BATCH_BENCHMARK)
+    add_executable(batch_packer_bench bench/batch_packer_bench.cpp)
+    target_link_libraries(batch_packer_bench PRIVATE draft_batch_depth_packer)
+endif()
