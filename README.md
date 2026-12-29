@@ -8,40 +8,16 @@ Clean-room MIT low-level inference primitives, SIMD micro-kernels, async slab I/
 - **Zero heap allocations on hot paths**, explicit workspace/arena ownership, and deterministic unit/sanitizer coverage (ASan/UBSan/TSan).
 - **Cross-platform** (Linux GCC/Clang & Windows MSVC) with reproducible micro-benchmarks.
 
-## Repository Layout
+## Library Catalog (105 Standalone MIT C++20 Libraries)
 
-```text
-kagura-kernels/
-├── LICENSE                      # MIT License
-├── README.md
-└── libs/
-    ├── avx-iq1s-moe/            # AVX2 / AVX-VNNI IQ1_S MoE micro-kernels + zero-copy ExpertView (v3)
-    ├── avx-iq2xxs-moe/          # AVX2 / AVX-VNNI 66B IQ2_XXS MoE micro-kernels + ExpertView
-    ├── avx-iq4xs-moe/           # AVX2 / AVX-VNNI 136B IQ4_XS MoE micro-kernels + ExpertView
-    ├── avx-q4k-moe/             # AVX2 / AVX-VNNI 144B Q4_K MoE micro-kernels + ExpertView
-    ├── avx-q6k-lmhead/          # AVX2 / AVX-VNNI 210B Q6_K LM Head GEMV + streaming Top-K
-    ├── avx-q80-gemv/            # AVX2 / AVX-VNNI 34B Q8_0 tiled small-batch GEMV (M=1..16)
-    ├── simd-q8-quant/           # AVX2 / AVX-VNNI FP32/BF16 -> Q8_1 block quant + fused SwiGLU
-    ├── simd-dot-bf16-f16/       # AVX2 / FMA / F16C BF16/FP16 dot, GEMV, Softmax & LogSumExp
-    ├── simd-rmsnorm-rope/       # AVX2 / FMA fused RMSNorm + NeoX/GPT-J/YaRN RoPE
-    ├── moe-route-topk-simd/     # AVX2 softmax & grouped-sigmoid top-k MoE router
-    ├── kv-fp8-e4m3-pack/        # AVX2 OCP FP8 E4M3fn KV block pack/unpack & direct dot
-    ├── kv-block-compactor/      # Paged KV fragmentation analyzer & cycle-breaking CoW compactor
-    ├── spec-kv-radix-tree/      # Prefix KV radix tree with speculative decode rollback transactions
-    ├── gguf-zero-copy-index/    # Zero-copy GGUF v3 tensor index & 4 KiB sector-aligned span planner
-    ├── safetensors-zero-copy/   # Zero-copy SafeTensors parser, overlap verifier & 4 KiB read planner
-    ├── bpe-fast-trie/           # Double-Array Trie byte-level BPE encoder & streaming UTF-8 decoder
-    ├── sampler-warp-cpu/        # Zero-alloc deterministic CPU sampler (top-k/p, min-p, DRY, XTC, Philox)
-    ├── structured-json-dfa/     # Zero-alloc JSON Schema DFA & trie-pruned token bitmask generator
-    ├── ring-arena-allocator/    # Aligned FrameArena, RingScratch & generational SlabPool
-    ├── win-shm-ring-ipc/        # Cross-platform POSIX/Win32 lock-free SPSC shared-memory ring IPC
-    ├── lockfree-spsc-telemetry/ # Lock-free SPSC telemetry ring + fixed-memory HDR latency histogram
-    ├── async-prefetch-scheduler/# MoE layer-ahead prefetch predictor & I/O-compute overlap simulator
-    ├── win-iocp-slab-bench/     # Cross-platform async Direct-IO / Win32 IOCP random slab reader & bench
-    └── moe-tier-cache-sim/      # Multi-tier MoE expert cache policy & prefetch simulator
-```
+Every library under `libs/` is self-contained, zero-dependency C++20, verified on Linux (GCC/Clang + ASan/UBSan) and Windows (MSVC 19.44 Release + CTest):
 
-> Modules under `libs/` are added incrementally as each standalone library passes unit, sanitizer, and hardware benchmarks.
+- **Quantized MoE & GEMV/GEMM Microkernels (23)**: `avx-iq1s-moe`, `avx-iq1m-moe`, `avx-iq2xxs-moe`, `avx-iq2xs-moe`, `avx-iq2s-moe`, `avx-iq3xxs-moe`, `avx-iq3s-moe`, `avx-iq4xs-moe`, `avx-iq4nl-gemv`, `avx-q2k-moe`, `avx-q3k-moe`, `avx-q4k-moe`, `avx-q5k-moe`, `avx-q6k-lmhead`, `avx-q8k-gemv`, `avx-q80-gemv`, `avx-q50-q40-gemv`, `avx-q41-q51-gemv`, `avx-tq1-ternary-gemv`, `avx-mxfp4-gemv`, `avx-nvfp4-gemv`, `avx-fp8-gemv`, `avx-bf16-gemm-tile`
+- **SIMD Math, Activations, Norms, RoPE, Attention & SSM (20)**: `simd-q8-quant`, `simd-dot-bf16-f16`, `simd-rmsnorm-rope`, `simd-gelu-silu-act`, `simd-layernorm-groupnorm`, `simd-hadamard-walsh`, `simd-alibi-pos-bias`, `simd-softmax-cross-entropy`, `simd-sparse-24-gemv`, `simd-cosine-topk-search`, `sparse-csr-spmv-avx2`, `rope-yarn-longrope-cpu`, `flash-decode-cpu`, `mla-absorb-cpu`, `ssm-conv1d-scan-simd`, `lora-rank-adapter-simd`, `tensor-transpose-simd`, `tensor-shape-broadcast`, `fp-deterministic-reduce`, `fixed-point-q15-dsp`
+- **KV Cache, Routing & Speculative Decoding (18)**: `kv-fp8-e4m3-pack`, `kv-int4-group-pack`, `kv-k8v4-hybrid-pack`, `kv-quant-int8-per-token`, `kv-block-compactor`, `kv-sink-evictor`, `sliding-window-kv-ring`, `paged-attn-block-table`, `paged-kv-prefix-hash`, `spec-kv-radix-tree`, `kv-radix-prefix-cache-v2`, `spec-draft-verify-tree`, `spec-medusa-tree-builder`, `ngram-prompt-lookup`, `moe-route-topk-simd`, `moe-load-balance-router`, `moe-tier-cache-sim`, `async-prefetch-scheduler`
+- **Tokenization, Sampling & Constrained Decoding (11)**: `bpe-fast-trie`, `tokenizer-unigram-viterbi`, `utf8-unicode-normalizer`, `sampler-warp-cpu`, `topp-radix-select`, `beam-search-trie-cpu`, `structured-json-dfa`, `grammar-gbnf-compiler`, `toolcall-stream-parser`, `chat-template-renderer`, `chunked-prefill-mask`
+- **Model Formats, Storage, Compression & Multimodal Front-Ends (14)**: `gguf-zero-copy-index`, `safetensors-zero-copy`, `mmap-weight-pager`, `win-iocp-slab-bench`, `prompt-cache-lru-disk`, `wal-append-log-store`, `lz4-weight-block-codec`, `zstd-huffman-fse-lite`, `varint-bitpack-simd`, `crc32c-xxh3-checksum`, `json-dom-arena-fast`, `msgpack-zero-copy`, `vision-patch-preprocess`, `audio-mel-spectrogram`
+- **Serving Runtime, Lock-Free Concurrency, Memory & Profiling (19)**: `continuous-batch-scheduler`, `sse-openai-stream-framer`, `http-router-zero-alloc`, `rate-limiter-token-bucket`, `timing-wheel-scheduler`, `consistent-hash-ring`, `win-shm-ring-ipc`, `mpmc-bounded-queue`, `lockfree-spsc-telemetry`, `numa-work-steal-pool`, `ring-arena-allocator`, `numa-pinned-slab-pool`, `hazard-ptr-reclaimer`, `seqlock-rcu-config`, `adaptive-radix-trie`, `bloom-xor-filter-simd`, `quant-calibration-stats`, `weight-shard-planner`, `bench-stat-harness`
 
 ## Verified Hardware Highlights
 

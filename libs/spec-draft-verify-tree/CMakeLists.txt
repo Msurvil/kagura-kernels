@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: MIT
+cmake_minimum_required(VERSION 3.21)
+project(spec-draft-verify-tree VERSION 1.0.0 LANGUAGES CXX)
+
+option(SPEC_VERIFY_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(SPEC_VERIFY_BENCHMARK "Build bench_spec_verify" ${PROJECT_IS_TOP_LEVEL})
+
+if(SPEC_VERIFY_SANITIZERS)
+    if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        message(FATAL_ERROR "The combined ASan/UBSan build requires GCC or Clang")
+    endif()
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer
+                        -fno-sanitize-recover=all)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+function(spec_verify_target target)
+    target_compile_features(${target} PUBLIC cxx_std_20)
+    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive-)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    endif()
+endfunction()
+
+add_library(spec-draft-verify-tree STATIC src/draft_tree.cpp src/philox.cpp src/verify.cpp)
+add_library(spec_draft_verify_tree::spec_draft_verify_tree ALIAS spec-draft-verify-tree)
+target_include_directories(spec-draft-verify-tree PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+spec_verify_target(spec-draft-verify-tree)
+
+if(PROJECT_IS_TOP_LEVEL)
+    include(CTest)
+    if(BUILD_TESTING)
+        add_executable(test_spec_verify tests/test_spec_verify.cpp)
+        target_link_libraries(test_spec_verify PRIVATE spec-draft-verify-tree)
+        spec_verify_target(test_spec_verify)
+        foreach(suite IN ITEMS topology invalid greedy philox stochastic distribution)
+            add_test(NAME ${suite} COMMAND test_spec_verify ${suite})
+        endforeach()
+    endif()
+endif()
+
+if(SPEC_VERIFY_BENCHMARK)
+    add_executable(bench_spec_verify bench/bench_spec_verify.cpp)
+    target_link_libraries(bench_spec_verify PRIVATE spec-draft-verify-tree)
+    spec_verify_target(bench_spec_verify)
+endif()

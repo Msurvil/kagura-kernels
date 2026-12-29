@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: MIT
+cmake_minimum_required(VERSION 3.16)
+project(topp-radix-select VERSION 1.0.0 LANGUAGES CXX)
+
+add_library(topp-radix-select INTERFACE)
+add_library(topp-radix-select::topp-radix-select ALIAS topp-radix-select)
+target_include_directories(topp-radix-select INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_features(topp-radix-select INTERFACE cxx_std_20)
+
+if(NOT CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    return()
+endif()
+
+include(CTest)
+option(TOPP_RADIX_SANITIZE "Enable ASan and UBSan for standalone targets" OFF)
+option(TOPP_RADIX_BENCHMARK "Build bench_radix_select" ON)
+
+function(radix_executable name source)
+    add_executable(${name} ${source})
+    target_link_libraries(${name} PRIVATE topp-radix-select)
+    set_target_properties(${name} PROPERTIES CXX_EXTENSIONS OFF)
+    if(MSVC)
+        target_compile_options(${name} PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(${name} PRIVATE
+            -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow)
+    endif()
+    if(TOPP_RADIX_SANITIZE)
+        if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+            message(FATAL_ERROR "ASan + UBSan requires GCC or Clang with the GNU driver")
+        endif()
+        target_compile_options(${name} PRIVATE -fsanitize=address,undefined
+            -fno-omit-frame-pointer -fno-sanitize-recover=all)
+        target_link_options(${name} PRIVATE -fsanitize=address,undefined)
+    endif()
+endfunction()
+
+if(BUILD_TESTING)
+    radix_executable(test_radix_select tests/test_radix_select.cpp)
+    add_test(NAME edge_cases COMMAND test_radix_select)
+    foreach(n IN ITEMS 1 17 1024 32768 131072 256000)
+        add_test(NAME parity_${n} COMMAND test_radix_select ${n})
+    endforeach()
+    radix_executable(test_allocations tests/test_allocations.cpp)
+    add_test(NAME zero_allocations COMMAND test_allocations)
+endif()
+
+if(TOPP_RADIX_BENCHMARK)
+    radix_executable(bench_radix_select bench/bench_radix_select.cpp)
+endif()

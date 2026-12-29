@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: MIT
+cmake_minimum_required(VERSION 3.21)
+project(avx-iq4nl-gemv VERSION 1.0.0 LANGUAGES CXX)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+option(IQ4NL_ENABLE_AVX2 "Build AVX2 kernels on supported toolchains" ON)
+option(IQ4NL_ENABLE_AVX_VNNI "Build AVX-VNNI kernels on supported toolchains" ON)
+option(IQ4NL_BUILD_BENCHMARK "Build bench_iq4nl" ${PROJECT_IS_TOP_LEVEL})
+option(IQ4NL_SANITIZE "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+
+if(IQ4NL_SANITIZE)
+    if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        message(FATAL_ERROR "IQ4NL_SANITIZE needs GCC or Clang with ASan and UBSan")
+    endif()
+    add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+function(iq4nl_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive- /fp:precise)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow -ffp-contract=off)
+    endif()
+endfunction()
+
+add_library(avx-iq4nl-gemv STATIC src/quantize.cpp src/gemm.cpp)
+add_library(iq4nl::iq4nl ALIAS avx-iq4nl-gemv)
+target_compile_features(avx-iq4nl-gemv PUBLIC cxx_std_20)
+target_include_directories(avx-iq4nl-gemv PUBLIC include)
+iq4nl_warnings(avx-iq4nl-gemv)
+
+# Probe the actual intrinsics. Baseline objects never inherit ISA flags.
+include(CheckCXXSourceCompiles)
+include(CMakePushCheckState)
+function(iq4nl_add_kernel name flags expression)
+    cmake_push_check_state(RESET)
+    string(JOIN " " CMAKE_REQUIRED_FLAGS ${flags})
+    string(TOUPPER "${name}" isa)
+    check_cxx_source_compiles("
+        #include <immintrin.h>
+        int main() {
+            __m256i v = _mm256_set1_epi8(1);
+            return _mm256_extract_epi32(${expression}, 0);
+        }" IQ4NL_CAN_BUILD_${isa})
+    cmake_pop_check_state()
+    if(IQ4NL_CAN_BUILD_${isa})
+        target_sources(avx-iq4nl-gemv PRIVATE src/${name}.cpp)
+        set_source_files_properties(src/${name}.cpp PROPERTIES
+            COMPILE_OPTIONS "${flags}" SKIP_UNITY_BUILD_INCLUSION ON)
+        target_compile_definitions(avx-iq4nl-gemv PRIVATE IQ4NL_HAVE_${isa}=1)
+    endif()
+endfunction()
+
+if(MSVC)
+    set(avx2_flags /arch:AVX2)
+    set(vnni_flags /arch:AVX2)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        list(APPEND vnni_flags /clang:-mavxvnni)
+    endif()
+else()
+    set(avx2_flags -mavx2)
+    set(vnni_flags -mavx2 -mavxvnni)
+endif()
+if(IQ4NL_ENABLE_AVX2)
+    iq4nl_add_kernel(avx2 "${avx2_flags}" "_mm256_shuffle_epi8(v, v)")
+endif()
+if(IQ4NL_ENABLE_AVX_VNNI)
+    iq4nl_add_kernel(avx_vnni "${vnni_flags}" "_mm256_dpbusd_avx_epi32(v, v, v)")
+endif()
+
+if(PROJECT_IS_TOP_LEVEL)
+    include(CTest)
+    if(BUILD_TESTING)
+        add_executable(test_iq4nl tests/test_iq4nl.cpp tests/allocations.cpp)
+        target_link_libraries(test_iq4nl PRIVATE iq4nl::iq4nl)
+        iq4nl_warnings(test_iq4nl)
+        foreach(suite format quantization kernels boundaries allocations)
+            add_test(NAME ${suite} COMMAND test_iq4nl ${suite})
+        endforeach()
+    endif()
+endif()
+
+if(IQ4NL_BUILD_BENCHMARK)
+    add_executable(bench_iq4nl bench/bench_iq4nl.cpp)
+    target_link_libraries(bench_iq4nl PRIVATE iq4nl::iq4nl)
+    iq4nl_warnings(bench_iq4nl)
+endif()

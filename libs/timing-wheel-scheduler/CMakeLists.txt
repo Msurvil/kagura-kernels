@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.21)
+project(timing-wheel-scheduler VERSION 1.0.0 LANGUAGES CXX)
+
+add_library(timing_wheel_scheduler INTERFACE)
+add_library(timing_wheel::scheduler ALIAS timing_wheel_scheduler)
+target_compile_features(timing_wheel_scheduler INTERFACE cxx_std_20)
+target_include_directories(timing_wheel_scheduler INTERFACE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include")
+
+if(NOT PROJECT_IS_TOP_LEVEL)
+    return()
+endif()
+
+include(CTest)
+option(TIMING_WHEEL_BUILD_BENCHMARKS "Build bench_timing_wheel" ON)
+option(TIMING_WHEEL_SANITIZERS "Enable ASan and UBSan with GCC or Clang" OFF)
+
+function(wheel_executable name)
+    add_executable(${name} ${ARGN})
+    target_link_libraries(${name} PRIVATE timing_wheel::scheduler)
+    set_target_properties(${name} PROPERTIES CXX_EXTENSIONS OFF)
+    if(MSVC)
+        target_compile_options(${name} PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(${name} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    endif()
+    if(TIMING_WHEEL_SANITIZERS)
+        if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+            message(FATAL_ERROR "Combined ASan and UBSan require GCC or Clang in GNU mode")
+        endif()
+        target_compile_options(${name} PRIVATE -fsanitize=address,undefined
+            -fno-omit-frame-pointer -fno-sanitize-recover=all)
+        target_link_options(${name} PRIVATE -fsanitize=address,undefined)
+    endif()
+endfunction()
+
+if(BUILD_TESTING)
+    wheel_executable(test_timing_wheel tests/test_timing_wheel.cpp)
+    foreach(suite IN ITEMS boundaries cancellation next_expiry burst capacity wraparound callbacks differential)
+        add_test(NAME ${suite} COMMAND test_timing_wheel ${suite})
+    endforeach()
+    wheel_executable(test_allocations tests/test_allocations.cpp)
+    add_test(NAME allocations COMMAND test_allocations)
+endif()
+
+if(TIMING_WHEEL_BUILD_BENCHMARKS)
+    wheel_executable(bench_timing_wheel bench/bench_timing_wheel.cpp)
+endif()

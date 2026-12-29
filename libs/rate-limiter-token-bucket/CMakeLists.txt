@@ -1,0 +1,52 @@
+cmake_minimum_required(VERSION 3.21)
+project(rate-limiter-token-bucket VERSION 1.0.0 LANGUAGES CXX)
+
+option(RATE_LIMITER_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(RATE_LIMITER_BENCHMARK "Build bench_rate_limiter" ${PROJECT_IS_TOP_LEVEL})
+
+find_package(Threads REQUIRED)
+
+function(rate_limiter_defaults target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    endif()
+    if(RATE_LIMITER_SANITIZERS)
+        if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+            message(FATAL_ERROR "ASan + UBSan requires GCC or Clang")
+        endif()
+        target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(${target} PUBLIC -fsanitize=address,undefined)
+    endif()
+endfunction()
+
+add_library(rate_limiter STATIC
+    src/limiters.cpp
+    src/dual_rate_limiter.cpp
+    src/drr_fair_queue.cpp)
+add_library(rate_limiter::rate_limiter ALIAS rate_limiter)
+target_include_directories(rate_limiter PUBLIC include)
+target_compile_features(rate_limiter PUBLIC cxx_std_20)
+target_link_libraries(rate_limiter PUBLIC Threads::Threads)
+set_target_properties(rate_limiter PROPERTIES CXX_EXTENSIONS OFF)
+rate_limiter_defaults(rate_limiter)
+
+if(PROJECT_IS_TOP_LEVEL)
+    include(CTest)
+    if(BUILD_TESTING)
+        add_executable(rate_limiter_tests tests/rate_limiter_tests.cpp)
+        target_link_libraries(rate_limiter_tests PRIVATE rate_limiter)
+        rate_limiter_defaults(rate_limiter_tests)
+        foreach(suite bucket window dual queue stress)
+            add_test(NAME ${suite} COMMAND rate_limiter_tests ${suite})
+            set_tests_properties(${suite} PROPERTIES TIMEOUT 60)
+        endforeach()
+    endif()
+endif()
+
+if(RATE_LIMITER_BENCHMARK)
+    add_executable(bench_rate_limiter bench/bench_rate_limiter.cpp)
+    target_link_libraries(bench_rate_limiter PRIVATE rate_limiter)
+    rate_limiter_defaults(bench_rate_limiter)
+endif()

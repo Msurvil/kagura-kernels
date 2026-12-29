@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: MIT
+cmake_minimum_required(VERSION 3.21)
+project(kv_sink_evictor VERSION 1.0.0 LANGUAGES CXX)
+
+option(KV_SINK_SANITIZERS "Enable ASan and UBSan with GCC or Clang" OFF)
+option(KV_SINK_BENCHMARK "Build bench_kv_evictor" ${PROJECT_IS_TOP_LEVEL})
+
+function(kv_sink_checks target)
+    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow
+                                                -Wconversion -Wsign-conversion)
+    endif()
+    if(KV_SINK_SANITIZERS)
+        if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+            message(FATAL_ERROR "KV_SINK_SANITIZERS requires GCC or Clang with -fsanitize support")
+        endif()
+        target_compile_options(${target} PRIVATE -fsanitize=address,undefined
+                               -fno-omit-frame-pointer -fno-sanitize-recover=all)
+        target_link_options(${target} PUBLIC -fsanitize=address,undefined)
+    endif()
+endfunction()
+
+add_library(kv_sink_evictor STATIC src/evictor.cpp)
+add_library(kv_sink_evictor::kv_sink_evictor ALIAS kv_sink_evictor)
+target_include_directories(kv_sink_evictor PUBLIC include)
+target_compile_features(kv_sink_evictor PUBLIC cxx_std_20)
+kv_sink_checks(kv_sink_evictor)
+
+if(PROJECT_IS_TOP_LEVEL)
+    include(CTest)
+    if(BUILD_TESTING)
+        add_executable(test_kv_evictor tests/test_evictor.cpp tests/allocations.cpp)
+        target_link_libraries(test_kv_evictor PRIVATE kv_sink_evictor)
+        kv_sink_checks(test_kv_evictor)
+        foreach(test IN ITEMS protection zipf decay pages ties compaction errors
+                              reference allocations streaming)
+            add_test(NAME ${test} COMMAND test_kv_evictor ${test})
+        endforeach()
+        if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT KV_SINK_SANITIZERS)
+            set_tests_properties(streaming PROPERTIES TIMEOUT 2)
+        endif()
+    endif()
+endif()
+
+if(KV_SINK_BENCHMARK)
+    add_executable(bench_kv_evictor bench/bench_kv_evictor.cpp)
+    target_link_libraries(bench_kv_evictor PRIVATE kv_sink_evictor)
+    kv_sink_checks(bench_kv_evictor)
+endif()
