@@ -1,0 +1,13 @@
+execute_process(COMMAND "${OBJDUMP}" -d "${LIBRARY}"
+                OUTPUT_VARIABLE assembly COMMAND_ERROR_IS_FATAL ANY)
+foreach(op IN ITEMS vpsignb vpmaddubsw vpmaddwd)
+    if(NOT assembly MATCHES "${op}[^\n]*ymm")
+        message(FATAL_ERROR "Missing 256-bit ${op}")
+    endif()
+endforeach()
+if(NOT assembly MATCHES "c4 [0-9a-f][0-9a-f] [0-9a-f][0-9a-f] 50 [^\n]*vpdpbusd[^\n]*ymm")
+    message(FATAL_ERROR "Missing VEX-encoded 256-bit vpdpbusd")
+endif()
+if(assembly MATCHES "[\t ]62 [0-9a-f][0-9a-f] [0-9a-f][0-9a-f] [0-9a-f][0-9a-f] 50 [^\n]*vpdpbusd")
+    message(FATAL_ERROR "Unexpected EVEX vpdpbusd")
+endif()
