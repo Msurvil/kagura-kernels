@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT
+#include "workload.hpp"
+
+#include <immintrin.h>
+
+namespace workload {
+
+std::uint32_t vnni(const std::uint8_t* a, const std::int8_t* b, std::size_t n) noexcept {
+    auto acc = _mm256_setzero_si256();
+    while (n >= 32) {
+        const auto x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a));
+        const auto y = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b));
+        acc = _mm256_dpbusd_avx_epi32(acc, x, y);
+        a += 32;
+        b += 32;
+        n -= 32;
+    }
+    alignas(32) std::uint32_t lanes[8];
+    _mm256_store_si256(reinterpret_cast<__m256i*>(lanes), acc);
+    auto result = scalar(a, b, n);
+    for (const auto lane : lanes) {
+        result += lane;
+    }
+    return result;
+}
+
+} // namespace workload

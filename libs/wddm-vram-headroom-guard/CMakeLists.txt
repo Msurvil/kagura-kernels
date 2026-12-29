@@ -1,0 +1,42 @@
+cmake_minimum_required(VERSION 3.21)
+project(wddm-vram-headroom-guard VERSION 1.0.0 LANGUAGES CXX)
+
+option(WDDM_VRAM_BUILD_TESTS "Build guard tests" ${PROJECT_IS_TOP_LEVEL})
+option(WDDM_VRAM_BUILD_BENCH "Build latency benchmark" ${PROJECT_IS_TOP_LEVEL})
+
+function(wddm_vram_warnings target)
+    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
+
+add_library(wddm-vram-headroom-guard STATIC src/guard.cpp)
+add_library(wddm_vram::guard ALIAS wddm-vram-headroom-guard)
+target_compile_features(wddm-vram-headroom-guard PUBLIC cxx_std_20)
+target_include_directories(wddm-vram-headroom-guard PUBLIC include)
+wddm_vram_warnings(wddm-vram-headroom-guard)
+
+if(WDDM_VRAM_BUILD_TESTS)
+    enable_testing()
+    add_executable(guard_tests tests/guard_tests.cpp tests/chaos.cpp)
+    target_link_libraries(guard_tests PRIVATE wddm_vram::guard)
+    wddm_vram_warnings(guard_tests)
+    foreach(suite IN ITEMS configuration admission telemetry accounting shrink_order
+                           blocked confirmation hysteresis watermark_sweep recovery extremes chaos_100k)
+        add_test(NAME ${suite} COMMAND guard_tests ${suite})
+    endforeach()
+
+    add_executable(allocation_audit tests/allocation_audit.cpp)
+    target_link_libraries(allocation_audit PRIVATE wddm_vram::guard)
+    wddm_vram_warnings(allocation_audit)
+    add_test(NAME zero_alloc_hot_path COMMAND allocation_audit)
+endif()
+
+if(WDDM_VRAM_BUILD_BENCH)
+    add_executable(guard_bench bench/guard_bench.cpp)
+    target_link_libraries(guard_bench PRIVATE wddm_vram::guard)
+    wddm_vram_warnings(guard_bench)
+endif()

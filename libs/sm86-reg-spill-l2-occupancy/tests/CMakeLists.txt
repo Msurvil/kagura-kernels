@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+foreach(suite IN ITEMS solver io no_alloc)
+    add_executable(test_${suite} ${suite}.cpp)
+    target_link_libraries(test_${suite} PRIVATE smocc::smocc)
+    smocc_target(test_${suite})
+endforeach()
+
+foreach(case IN ITEMS occupancy registers shared_memory banking spill_policy cache roofline invalid_inputs parity)
+    add_test(NAME ${case} COMMAND test_solver ${case})
+endforeach()
+foreach(case IN ITEMS parser parser_errors tables)
+    add_test(NAME ${case} COMMAND test_io ${case})
+endforeach()
+add_test(NAME zero_alloc_hot_path COMMAND test_no_alloc)
+if(TARGET smocc_cli)
+    add_test(NAME cli COMMAND ${CMAKE_COMMAND} -DCLI=$<TARGET_FILE:smocc_cli> -P ${CMAKE_CURRENT_SOURCE_DIR}/cli.cmake)
+endif()

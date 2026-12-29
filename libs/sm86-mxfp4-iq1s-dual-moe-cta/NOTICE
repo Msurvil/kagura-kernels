@@ -1,0 +1,35 @@
+sm86-mxfp4-iq1s-dual-moe-cta
+
+The IQ1_S codebook data in src/iq1s_grid.inc is derived from iq1s_grid in
+ggml/src/ggml-common.h in ggml-org/llama.cpp, commit
+e7cf044795a45a80a7882f2399a462ab7135e521
+https://github.com/ggml-org/llama.cpp/blob/e7cf044795a45a80a7882f2399a462ab7135e521/ggml/src/ggml-common.h
+The standard IQ1_S layout and decoding interpretation follow block_iq1_s
+and dequantize_row_iq1_s (ggml/src/ggml-quants.c) at the same revision.
+
+Each original 64-bit table word contains eight signed bytes in lane
+order from least to most significant. Each byte v has been repacked as
+v + 1 in two bits, preserving the index and lane order. The CPU and CUDA
+implementations are original. The upstream MIT license follows.
+
+MIT License
+
+Copyright (c) 2023-2026 The ggml authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -1,0 +1,32 @@
+vnni-iq2xxs-iq1s-mixed-batch
+
+The codebook data in src/codebooks.hpp is derived from ggml in llama.cpp
+https://github.com/ggml-org/llama.cpp/tree/ce54623002ad98e7dca6620e43af2a5ca1086a73/ggml/src
+  ggml-quants.c  kgrid_2bit_256, kgrid_1bit_2048 (packed ternary codes)
+  ggml-common.h  iq2xxs_grid, iq1s_grid, ksigns_iq2xs (ordering and signs)
+
+The two lists of codes are retained as 16-bit constants. This project
+expands their lanes and generates the even-parity sign table at compile
+time. The upstream MIT notice for these data follows.
+
+MIT License
+
+Copyright (c) 2023-2026 The ggml authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

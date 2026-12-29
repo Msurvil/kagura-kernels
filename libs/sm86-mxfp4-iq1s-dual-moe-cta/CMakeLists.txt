@@ -1,0 +1,83 @@
+cmake_minimum_required(VERSION 3.24)
+project(sm86-mxfp4-iq1s-dual-moe-cta VERSION 1.0.0 LANGUAGES CXX)
+
+option(ENABLE_CUDA "Build the sm_86 backend if a CUDA compiler is available" ON)
+option(ENABLE_SANITIZERS "Instrument host C++ with AddressSanitizer and UBSan" OFF)
+include(CTest)
+include(CheckLanguage)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(MSVC)
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/W4>")
+    add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
+else()
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>")
+endif()
+
+if(ENABLE_SANITIZERS)
+    if(MSVC)
+        message(FATAL_ERROR "Use GCC or Clang for ASan/UBSan")
+    endif()
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-fsanitize=address,undefined;-fno-omit-frame-pointer>")
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+add_library(dual_moe STATIC src/reference.cpp src/cpu.cpp)
+target_include_directories(dual_moe PUBLIC include)
+target_compile_features(dual_moe PUBLIC cxx_std_20)
+
+add_executable(bench_cpu bench/cpu.cpp)
+target_link_libraries(bench_cpu PRIVATE dual_moe)
+
+if(BUILD_TESTING)
+    add_executable(test_cpu tests/cpu.cpp)
+    target_link_libraries(test_cpu PRIVATE dual_moe)
+    foreach(name IN ITEMS layout mxfp4 iq1_s codebook special_values lane_values validation
+                          slot_edges projections mixed_parity batch_sizes)
+        add_test(NAME cpu_${name} COMMAND test_cpu ${name})
+    endforeach()
+    add_executable(test_alloc tests/alloc.cpp)
+    target_link_libraries(test_alloc PRIVATE dual_moe)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_compile_definitions(test_alloc PRIVATE AUDIT_C_ALLOC)
+        target_link_options(test_alloc PRIVATE
+            -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=aligned_alloc)
+    endif()
+    add_test(NAME cpu_zero_alloc COMMAND test_alloc)
+endif()
+
+if(ENABLE_CUDA)
+    set(CMAKE_CUDA_ARCHITECTURES 86)
+    check_language(CUDA)
+    if(CMAKE_CUDA_COMPILER)
+        enable_language(CUDA)
+        find_package(CUDAToolkit REQUIRED)
+        add_library(dual_moe_cuda STATIC src/cta.cu)
+        set_target_properties(dual_moe_cuda PROPERTIES
+            CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED ON CUDA_EXTENSIONS OFF)
+        target_compile_options(dual_moe_cuda PRIVATE
+            "$<$<COMPILE_LANGUAGE:CUDA>:--ptxas-options=-v>")
+        target_link_libraries(dual_moe_cuda PUBLIC dual_moe CUDA::cudart_static)
+        add_executable(bench_cuda bench/cuda.cpp)
+        target_link_libraries(bench_cuda PRIVATE dual_moe_cuda)
+        if(BUILD_TESTING)
+            add_executable(test_cuda tests/cuda.cpp)
+            target_link_libraries(test_cuda PRIVATE dual_moe_cuda)
+            find_program(CUOBJDUMP cuobjdump HINTS "${CUDAToolkit_BIN_DIR}")
+            if(CUOBJDUMP)
+                add_test(NAME cuda_binary_resources COMMAND "${CMAKE_COMMAND}"
+                    "-DTOOL=${CUOBJDUMP}" "-DBINARY=$<TARGET_FILE:test_cuda>"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/resources.cmake")
+            endif()
+            add_test(NAME cuda_mixed_graph_parity COMMAND test_cuda)
+            add_test(NAME cuda_bandwidth COMMAND bench_cuda)
+            set_tests_properties(cuda_mixed_graph_parity cuda_bandwidth PROPERTIES
+                SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+        endif()
+    else()
+        message(STATUS "CUDA compiler unavailable. Building the C++20 implementation only.")
+    endif()
+endif()

@@ -1,0 +1,17 @@
+# Check the actual sm_86 image even when CTest has no CUDA device.
+execute_process(COMMAND "${CUOBJDUMP}" --dump-resource-usage "${BINARY}"
+                RESULT_VARIABLE status OUTPUT_VARIABLE usage ERROR_VARIABLE errors)
+if(NOT status EQUAL 0 OR NOT usage MATCHES "arch = sm_86")
+    message(FATAL_ERROR "Cannot inspect sm_86 image with cuobjdump: ${errors}")
+endif()
+string(REGEX MATCHALL "REG:[0-9]+[^\r\n]*" kernels "${usage}")
+list(LENGTH kernels count)
+if(NOT count EQUAL 24)
+    message(FATAL_ERROR "Expected 8 fused and 16 baseline kernels, found ${count}")
+endif()
+foreach(kernel IN LISTS kernels)
+    if(NOT kernel MATCHES "STACK:0 " OR NOT kernel MATCHES "LOCAL:0( |$)")
+        message(FATAL_ERROR "Nonzero stack or local memory: ${kernel}")
+    endif()
+endforeach()
+message(STATUS "All ${count} sm_86 kernels have zero stack and local memory")

@@ -1,0 +1,78 @@
+cmake_minimum_required(VERSION 3.25)
+project(sm86-mxfp8-qkv-fused-gemv VERSION 1.0.0 LANGUAGES CXX)
+
+option(ENABLE_CUDA "Build the sm_86 kernels if a CUDA compiler is available" ON)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(MSVC)
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/W4>")
+    set(host_warnings -Xcompiler=/W4)
+else()
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>")
+    # nvcc-generated host code uses GNU line markers even in standard mode.
+    set(host_warnings -Xcompiler=-Wall,-Wextra)
+endif()
+if(WIN32)
+    add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+
+add_library(mxqkv STATIC src/reference.cpp)
+target_include_directories(mxqkv PUBLIC include)
+target_compile_features(mxqkv PUBLIC cxx_std_20)
+
+add_executable(cpu_bench bench/cpu.cpp)
+target_link_libraries(cpu_bench PRIVATE mxqkv)
+target_include_directories(cpu_bench PRIVATE tests)
+
+if(ENABLE_CUDA)
+    include(CheckLanguage)
+    set(CMAKE_CUDA_ARCHITECTURES 86)
+    check_language(CUDA)
+    if(CMAKE_CUDA_COMPILER)
+        enable_language(CUDA)
+        find_package(CUDAToolkit REQUIRED)
+        add_library(mxqkv_cuda STATIC src/gemv.cu)
+        set_target_properties(mxqkv_cuda PROPERTIES CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED ON)
+        target_compile_options(mxqkv_cuda PRIVATE --ptxas-options=-v --ftz=false ${host_warnings})
+        target_link_libraries(mxqkv_cuda PUBLIC mxqkv CUDA::cudart_static)
+
+        add_executable(gpu_bench bench/gpu.cpp)
+        target_include_directories(gpu_bench PRIVATE tests)
+        target_link_libraries(gpu_bench PRIVATE mxqkv_cuda)
+    else()
+        message(STATUS "CUDA compiler unavailable. Building CPU oracle, tests and benchmark.")
+    endif()
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(cpu_tests tests/cpu.cpp)
+    target_include_directories(cpu_tests PRIVATE src)
+    target_link_libraries(cpu_tests PRIVATE mxqkv)
+    foreach(test IN ITEMS e4m3fn e8m0 products invalid layout zeros nonfinite
+                          model_1 model_4 model_5 model_8)
+        add_test(NAME cpu_${test} COMMAND cpu_tests ${test})
+    endforeach()
+
+    add_executable(allocation_test tests/allocations.cpp)
+    target_link_libraries(allocation_test PRIVATE mxqkv)
+    add_test(NAME cpu_zero_allocations COMMAND allocation_test)
+
+    if(TARGET mxqkv_cuda)
+        add_executable(gpu_tests tests/gpu.cpp)
+        target_link_libraries(gpu_tests PRIVATE mxqkv_cuda)
+        find_program(CUOBJDUMP cuobjdump HINTS "${CUDAToolkit_BIN_DIR}")
+        if(CUOBJDUMP)
+            add_test(NAME cuda_static_resources COMMAND ${CMAKE_COMMAND}
+                     "-DDUMP=${CUOBJDUMP}" "-DARCHIVE=$<TARGET_FILE:mxqkv_cuda>"
+                     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/resources.cmake")
+        endif()
+        add_test(NAME cuda_argument_validation COMMAND gpu_tests invalid)
+        add_test(NAME cuda_parity_and_graphs COMMAND gpu_tests)
+        add_test(NAME cuda_benchmark COMMAND gpu_bench)
+        set_tests_properties(cuda_parity_and_graphs cuda_benchmark PROPERTIES
+                             SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+    endif()
+endif()

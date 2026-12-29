@@ -1,0 +1,17 @@
+# Inspect the compiled cubin even on a host without a CUDA driver.
+execute_process(COMMAND "${CUOBJDUMP}" --dump-resource-usage "${BINARY}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE usage ERROR_VARIABLE diagnostic)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "cuobjdump failed: ${diagnostic}")
+endif()
+string(REGEX MATCHALL "STACK:[0-9]+[^\n]*LOCAL:[0-9]+" records "${usage}")
+list(LENGTH records count)
+if(count LESS 10 OR NOT usage MATCHES "arch = sm_86")
+    message(FATAL_ERROR "Expected all 10 sm_86 kernels. Got: ${usage}")
+endif()
+foreach(record IN LISTS records)
+    if(NOT record MATCHES "^STACK:0 .*LOCAL:0$")
+        message(FATAL_ERROR "Nonzero local or stack storage: ${record}")
+    endif()
+endforeach()
+message(STATUS "Checked local and stack bytes for ${count} kernels")

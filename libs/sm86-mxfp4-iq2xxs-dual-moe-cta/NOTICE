@@ -1,0 +1,8 @@
+sm86-mxfp4-iq2xxs-dual-moe-cta is released under the MIT License in LICENSE.
+
+The IQ2_XXS wire layout and its public grid/sign tables follow the 66-byte,
+256-weight super-block convention introduced by the MIT-licensed llama.cpp/
+GGML project. This repository contains an independent, zero-dependency
+implementation and does not bundle llama.cpp or copy its source. The FP16
+scale, 256-entry grid, and sign packing are documented in README.md and are
+used consistently by the CPU and CUDA paths.

@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: MIT
+cmake_minimum_required(VERSION 3.21)
+project(sm86-reg-spill-l2-occupancy VERSION 1.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_EXTENSIONS OFF)
+option(SMOCC_BUILD_CLI "Build the smocc command line tool" ${PROJECT_IS_TOP_LEVEL})
+option(SMOCC_BUILD_BENCH "Build host microbenchmarks" OFF)
+option(SMOCC_SANITIZE "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+
+function(smocc_target target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive-)
+        target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    if(SMOCC_SANITIZE)
+        if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+            message(FATAL_ERROR "SMOCC_SANITIZE requires GCC or Clang with ASan and UBSan")
+        endif()
+        target_compile_options(${target} PRIVATE -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all)
+        target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+    endif()
+endfunction()
+
+add_library(smocc STATIC src/solver.cpp src/ptxas.cpp src/table.cpp)
+add_library(smocc::smocc ALIAS smocc)
+target_compile_features(smocc PUBLIC cxx_std_20)
+target_include_directories(smocc PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+smocc_target(smocc)
+
+if(SMOCC_BUILD_CLI)
+    add_executable(smocc_cli src/main.cpp)
+    set_target_properties(smocc_cli PROPERTIES OUTPUT_NAME smocc)
+    target_link_libraries(smocc_cli PRIVATE smocc::smocc)
+    smocc_target(smocc_cli)
+endif()
+
+if(SMOCC_BUILD_BENCH)
+    add_executable(smocc_bench bench/bench.cpp)
+    target_link_libraries(smocc_bench PRIVATE smocc::smocc)
+    smocc_target(smocc_bench)
+endif()
+
+if(PROJECT_IS_TOP_LEVEL)
+    include(CTest)
+    if(BUILD_TESTING)
+        add_subdirectory(tests)
+    endif()
+
+    include(GNUInstallDirs)
+    install(TARGETS smocc EXPORT smoccTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    install(DIRECTORY include/ DESTINATION include)
+    install(EXPORT smoccTargets FILE smoccConfig.cmake NAMESPACE smocc::
+            DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/smocc)
+    if(SMOCC_BUILD_CLI)
+        install(TARGETS smocc_cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    endif()
+endif()
