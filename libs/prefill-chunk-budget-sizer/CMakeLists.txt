@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.21)
+project(prefill_chunk_budget_sizer VERSION 1.0.0 LANGUAGES CXX)
+
+option(PREFILL_BUILD_TESTS "Build the sizer tests" ${PROJECT_IS_TOP_LEVEL})
+option(PREFILL_BUILD_BENCH "Build the prefill benchmark" ${PROJECT_IS_TOP_LEVEL})
+option(PREFILL_SANITIZE "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+
+function(prefill_target target)
+    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    endif()
+    if(PREFILL_SANITIZE)
+        if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+            message(FATAL_ERROR "PREFILL_SANITIZE requires GCC or Clang with ASan and UBSan")
+        endif()
+        target_compile_options(${target} PRIVATE -fsanitize=address,undefined
+            -fno-sanitize-recover=all -fno-omit-frame-pointer)
+        target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+    endif()
+endfunction()
+
+add_library(prefill_chunk_budget_sizer STATIC
+    src/memory_model.cpp
+    src/chunk_budget_sizer.cpp)
+add_library(prefill::chunk_budget_sizer ALIAS prefill_chunk_budget_sizer)
+target_compile_features(prefill_chunk_budget_sizer PUBLIC cxx_std_20)
+target_include_directories(prefill_chunk_budget_sizer PUBLIC include)
+prefill_target(prefill_chunk_budget_sizer)
+
+if(PREFILL_BUILD_TESTS)
+    enable_testing()
+    foreach(test IN ITEMS memory_model solve plan shortfall boundaries parity randomized allocations)
+        add_executable(test_${test} tests/test_${test}.cpp)
+        target_link_libraries(test_${test} PRIVATE prefill::chunk_budget_sizer)
+        prefill_target(test_${test})
+        add_test(NAME ${test} COMMAND test_${test})
+    endforeach()
+    target_sources(test_allocations PRIVATE tests/allocation_hooks.cpp)
+endif()
+
+if(PREFILL_BUILD_BENCH)
+    add_executable(chunk_sizer_bench bench/chunk_sizer_bench.cpp)
+    target_link_libraries(chunk_sizer_bench PRIVATE prefill::chunk_budget_sizer)
+    prefill_target(chunk_sizer_bench)
+endif()

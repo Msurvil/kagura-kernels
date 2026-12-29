@@ -1,0 +1,40 @@
+cmake_minimum_required(VERSION 3.20)
+project(prefill_radix_disk_cache LANGUAGES CXX)
+
+option(PREFILL_SANITIZE "Enable address and undefined behavior sanitizers" OFF)
+option(PREFILL_BUILD_BENCHMARK "Build the radix cache benchmark" ON)
+include(CTest)
+
+if(PREFILL_SANITIZE)
+  if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    message(FATAL_ERROR "PREFILL_SANITIZE requires GCC or Clang on Linux")
+  endif()
+  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
+add_library(prefill_radix_disk_cache STATIC
+  src/radix_prefix_cache.cpp
+  src/slab.cpp)
+add_library(prefill::radix_disk_cache ALIAS prefill_radix_disk_cache)
+target_include_directories(prefill_radix_disk_cache PUBLIC include)
+target_compile_features(prefill_radix_disk_cache PUBLIC cxx_std_20)
+set_target_properties(prefill_radix_disk_cache PROPERTIES CXX_EXTENSIONS OFF)
+if(MSVC)
+  target_compile_options(prefill_radix_disk_cache PRIVATE /W4 /permissive-)
+else()
+  target_compile_options(prefill_radix_disk_cache PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+endif()
+
+if(BUILD_TESTING)
+  foreach(test IN ITEMS radix tiers pins restore corruption boundaries parity allocations stress)
+    add_executable(test_${test} tests/test_${test}.cpp)
+    target_link_libraries(test_${test} PRIVATE prefill::radix_disk_cache)
+    add_test(NAME ${test} COMMAND test_${test})
+  endforeach()
+endif()
+
+if(PREFILL_BUILD_BENCHMARK)
+  add_executable(radix_disk_bench bench/radix_disk_bench.cpp)
+  target_link_libraries(radix_disk_bench PRIVATE prefill::radix_disk_cache)
+endif()

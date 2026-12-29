@@ -1,0 +1,38 @@
+cmake_minimum_required(VERSION 3.20)
+project(prefill_chunk_preempt_sched VERSION 1.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_EXTENSIONS OFF)
+option(PREEMPT_SCHED_SANITIZERS "Enable address and undefined behavior sanitizers" OFF)
+option(PREEMPT_SCHED_BENCHMARK "Build the mixed-workload benchmark" ON)
+
+if(PREEMPT_SCHED_SANITIZERS)
+    if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        message(FATAL_ERROR "The combined sanitizer build requires GCC or Clang on Linux")
+    endif()
+    add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all
+                        -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+add_library(preempt_sched STATIC src/scheduler.cpp src/simulator.cpp)
+target_compile_features(preempt_sched PUBLIC cxx_std_20)
+target_include_directories(preempt_sched PUBLIC include)
+if(MSVC)
+    target_compile_options(preempt_sched PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(preempt_sched PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+endif()
+
+if(PREEMPT_SCHED_BENCHMARK)
+    add_executable(preempt_sched_bench bench/preempt_sched_bench.cpp)
+    target_link_libraries(preempt_sched_bench PRIVATE preempt_sched)
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    foreach(test IN ITEMS lifecycle budget priority policies simulator replay starvation allocations boundaries)
+        add_executable(test_${test} tests/test_${test}.cpp)
+        target_link_libraries(test_${test} PRIVATE preempt_sched)
+        add_test(NAME ${test} COMMAND test_${test})
+    endforeach()
+endif()
