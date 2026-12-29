@@ -1,0 +1,52 @@
+cmake_minimum_required(VERSION 3.20)
+project(iq_quant_fused_act_q8_avx2 VERSION 1.0 LANGUAGES CXX)
+
+include(CTest)
+option(IQ_BUILD_BENCHMARK "Build the fused vs two-pass benchmark" ON)
+option(IQ_SANITIZE "Instrument with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(MSVC)
+    add_compile_options(/W4 /fp:precise /permissive-)
+else()
+    add_compile_options(-Wall -Wextra -Wpedantic -ffp-contract=off)
+endif()
+if(IQ_SANITIZE)
+    if(MSVC)
+        message(FATAL_ERROR "IQ_SANITIZE requires GCC or Clang with ASan and UBSan")
+    endif()
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+add_library(iq_quant STATIC src/dispatch.cpp src/scalar.cpp)
+target_include_directories(iq_quant PUBLIC include)
+target_compile_features(iq_quant PUBLIC cxx_std_20)
+
+# Keep AVX instructions out of the dispatcher, public entry points and scalar code.
+if(MSVC)
+    set(avx2_options /arch:AVX2)
+else()
+    set(avx2_options -mavx2 -mfma)
+endif()
+set_source_files_properties(src/avx2.cpp tests/exp_avx2.cpp
+    PROPERTIES COMPILE_OPTIONS "${avx2_options}")
+target_sources(iq_quant PRIVATE src/avx2.cpp)
+
+if(BUILD_TESTING)
+    add_executable(iq_tests tests/tests.cpp tests/exp_avx2.cpp tests/allocations.cpp)
+    target_include_directories(iq_tests PRIVATE src)
+    target_link_libraries(iq_tests PRIVATE iq_quant)
+    foreach(test IN ITEMS layout dispatch exp_accuracy swiglu_accuracy bsums rounding
+            zero huge negative subnormal batch_parity inplace allocations)
+        add_test(NAME ${test} COMMAND iq_tests ${test})
+    endforeach()
+    set_tests_properties(exp_accuracy PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
+if(IQ_BUILD_BENCHMARK)
+    add_executable(bench_fused_swiglu_q8 bench/bench.cpp)
+    target_link_libraries(bench_fused_swiglu_q8 PRIVATE iq_quant)
+endif()

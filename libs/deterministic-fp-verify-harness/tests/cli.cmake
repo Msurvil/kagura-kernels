@@ -1,0 +1,17 @@
+execute_process(COMMAND "${TESTS}" fixture COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${CLI}" --backend scalar test-p.fpvd test-q.fpvd
+                OUTPUT_VARIABLE report COMMAND_ERROR_IS_FATAL ANY)
+string(JSON count LENGTH "${report}" records)
+string(JSON flip GET "${report}" first_flip_layer)
+string(JSON winner GET "${report}" records 40 q argmax)
+string(JSON tied GET "${report}" records 17 p tied)
+string(JSON precision GET "${report}" precision_q)
+if(NOT (count EQUAL 41 AND flip EQUAL 17 AND winner EQUAL 777 AND tied AND precision STREQUAL "FP16"))
+  message(FATAL_ERROR "incorrect CLI report")
+endif()
+execute_process(COMMAND "${CLI}" --backend unknown test-p.fpvd test-q.fpvd
+                OUTPUT_VARIABLE output RESULT_VARIABLE result)
+if(result EQUAL 0 OR output)
+  message(FATAL_ERROR "invalid backend did not fail cleanly")
+endif()
+file(REMOVE test-p.fpvd test-q.fpvd)

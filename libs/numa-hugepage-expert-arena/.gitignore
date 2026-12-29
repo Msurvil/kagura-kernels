@@ -1,0 +1,12 @@
+/build-*/
+/build/
+/.cache/
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dll
+*.exe
+compile_commands.json
+CMakeUserPresets.json

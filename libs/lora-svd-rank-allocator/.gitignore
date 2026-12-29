@@ -1,0 +1,9 @@
+/build/
+/build-*/
+*.o
+*.a
+*.obj
+*.exe
+*.dSYM/
+compile_commands.json
+.DS_Store

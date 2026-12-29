@@ -1,0 +1,11 @@
+/build/
+/build-*/
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.exe
+*.csv
+*.trace
+compile_commands.json

@@ -1,0 +1,6 @@
+/build*/
+/out/
+.cache/
+.vs/
+*.kld
+compile_commands.json
