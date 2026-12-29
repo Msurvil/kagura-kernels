@@ -1,0 +1,23 @@
+set(dir "${CMAKE_CURRENT_BINARY_DIR}/cli-fixture")
+file(REMOVE_RECURSE "${dir}")
+file(MAKE_DIRECTORY "${dir}")
+function(run expected)
+  execute_process(COMMAND ${ARGN} WORKING_DIRECTORY "${dir}"
+                  RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
+  if(NOT result EQUAL 0 OR NOT out MATCHES "${expected}")
+    message(FATAL_ERROR "Unexpected command result ${result} ${out} ${err}")
+  endif()
+endfunction()
+run("" "${GEN}" fixture)
+set(options --index model.safetensors.index.json --threads 3 --buffer-mib 1
+            --layer-range 0:1 --experts 0,2 --layer-order 1,0 --expert-order 2,0 -o a.gguf)
+run("Paused.*written=2" "${TOOL}" ${options} --stop-after 2)
+run("Complete.*resumed=2 written=3" "${TOOL}" ${options} --resume)
+run("Verified 5" "${TOOL}" --verify a.gguf)
+run("Complete.*written=8" "${TOOL}" a.safetensors b.safetensors --output b.gguf)
+execute_process(COMMAND "${TOOL}" --threads invalid WORKING_DIRECTORY "${dir}"
+                RESULT_VARIABLE invalid ERROR_VARIABLE message)
+if(NOT invalid EQUAL 1 OR NOT message MATCHES "invalid unsigned")
+  message(FATAL_ERROR "Expected invalid CLI argument rejection")
+endif()
+file(REMOVE_RECURSE "${dir}")

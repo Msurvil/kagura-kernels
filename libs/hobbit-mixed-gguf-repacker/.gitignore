@@ -1,0 +1,8 @@
+/build/
+/build-asan/
+/build-ubsan/
+*.o
+*.a
+*.so
+*.dylib
+*.exe
