@@ -1,0 +1,46 @@
+cmake_minimum_required(VERSION 3.20)
+project(gguf-ext-table-strip-repacker LANGUAGES CXX)
+
+option(GGUF_SANITIZE "Enable address and undefined behavior sanitizers" OFF)
+if(GGUF_SANITIZE)
+    if(MSVC)
+        message(FATAL_ERROR "GGUF_SANITIZE requires a compiler supporting -fsanitize=address,undefined")
+    endif()
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(WIN32)
+    add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    add_compile_options(/W4 /permissive- /utf-8)
+else()
+    add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+add_library(gguf_strip STATIC src/io.cpp src/format.cpp src/inspect.cpp src/repack.cpp)
+target_compile_features(gguf_strip PUBLIC cxx_std_20)
+target_include_directories(gguf_strip PUBLIC include)
+if(NOT WIN32)
+    target_compile_definitions(gguf_strip PRIVATE _FILE_OFFSET_BITS=64)
+endif()
+
+add_executable(gguf-ext-table-strip-repacker src/main.cpp)
+target_link_libraries(gguf-ext-table-strip-repacker PRIVATE gguf_strip)
+add_executable(strip_repack_bench bench/strip_repack_bench.cpp)
+target_link_libraries(strip_repack_bench PRIVATE gguf_strip)
+
+include(CTest)
+if(BUILD_TESTING)
+    foreach(test IN ITEMS metadata tensors filter repack invalid streaming files)
+        add_executable(test_${test} tests/test_${test}.cpp)
+        target_link_libraries(test_${test} PRIVATE gguf_strip)
+        add_test(NAME ${test} COMMAND test_${test})
+    endforeach()
+    add_test(NAME cli COMMAND ${CMAKE_COMMAND}
+        -DPROGRAM=$<TARGET_FILE:gguf-ext-table-strip-repacker>
+        -DFIXTURE=$<TARGET_FILE:test_files>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli.cmake)
+endif()

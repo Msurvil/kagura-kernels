@@ -1,0 +1,47 @@
+cmake_minimum_required(VERSION 3.20)
+project(ngram-hot-row-lfu-cache LANGUAGES CXX)
+
+include(CTest)
+find_package(Threads REQUIRED)
+option(NGRAM_SANITIZE "Enable address and undefined behavior sanitizers" OFF)
+option(NGRAM_BUILD_BENCH "Build the Zipf workload benchmark" ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(NGRAM_SANITIZE)
+    if(MSVC)
+        message(FATAL_ERROR "The combined ASan and UBSan build needs GCC or Clang")
+    endif()
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
+    add_link_options(-fsanitize=address,undefined)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_compile_options(-fno-pie)
+        add_link_options(-no-pie)
+    endif()
+endif()
+
+add_library(ngram_hot_row_cache STATIC
+    src/arena.cpp
+    src/hot_row_cache.cpp
+    src/policies.cpp)
+add_library(ngram::hot_row_cache ALIAS ngram_hot_row_cache)
+target_include_directories(ngram_hot_row_cache PUBLIC include)
+target_compile_features(ngram_hot_row_cache PUBLIC cxx_std_20)
+target_link_libraries(ngram_hot_row_cache PUBLIC Threads::Threads)
+if(MSVC)
+    target_compile_options(ngram_hot_row_cache PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(ngram_hot_row_cache PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+endif()
+
+if(BUILD_TESTING)
+    foreach(case IN ITEMS batch budget lfu tinylfu parity index allocations concurrency)
+        add_executable(test_${case} tests/test_${case}.cpp)
+        target_link_libraries(test_${case} PRIVATE ngram::hot_row_cache)
+        add_test(NAME ${case} COMMAND test_${case})
+    endforeach()
+endif()
+
+if(NGRAM_BUILD_BENCH)
+    add_executable(hot_row_bench bench/hot_row_bench.cpp)
+    target_link_libraries(hot_row_bench PRIVATE ngram::hot_row_cache)
+endif()

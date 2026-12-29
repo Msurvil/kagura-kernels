@@ -1,0 +1,42 @@
+cmake_minimum_required(VERSION 3.20)
+project(tier_m5_union_prefetch_sched LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_library(tier_m5_union_prefetch STATIC src/union_prefetch.cpp)
+add_library(tier_m5::union_prefetch_sched ALIAS tier_m5_union_prefetch)
+target_include_directories(tier_m5_union_prefetch PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_features(tier_m5_union_prefetch PUBLIC cxx_std_20)
+if (WIN32)
+  target_compile_definitions(tier_m5_union_prefetch PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+
+enable_testing()
+
+function(add_union_test test_name source_file)
+  add_executable(${test_name} ${source_file})
+  target_link_libraries(${test_name} PRIVATE tier_m5_union_prefetch)
+  target_compile_features(${test_name} PRIVATE cxx_std_20)
+  add_test(NAME ${test_name} COMMAND ${test_name})
+endfunction()
+
+add_union_test(test_union_probability tests/test_union_probability.cpp)
+add_union_test(test_transition_ema tests/test_transition_ema.cpp)
+add_union_test(test_budget_and_resident tests/test_budget_and_resident.cpp)
+add_union_test(test_stale_cancellation tests/test_stale_cancellation.cpp)
+add_union_test(test_boundaries tests/test_boundaries.cpp)
+add_union_test(test_no_hot_allocations tests/test_no_hot_allocations.cpp)
+add_union_test(test_deterministic_parity tests/test_deterministic_parity.cpp)
+add_union_test(test_metrics tests/test_metrics.cpp)
+
+add_executable(union_prefetch_bench bench/union_prefetch_bench.cpp)
+target_link_libraries(union_prefetch_bench PRIVATE tier_m5_union_prefetch)
+target_compile_features(union_prefetch_bench PRIVATE cxx_std_20)
+
+if (MSVC)
+  target_compile_options(tier_m5_union_prefetch PRIVATE /W4)
+else()
+  target_compile_options(tier_m5_union_prefetch PRIVATE -Wall -Wextra -Wpedantic)
+endif()
