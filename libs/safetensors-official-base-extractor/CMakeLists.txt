@@ -1,0 +1,38 @@
+cmake_minimum_required(VERSION 3.20)
+project(safetensors-official-base-extractor VERSION 1.0.0 LANGUAGES CXX)
+
+option(BASE_EXTRACTOR_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(BASE_EXTRACTOR_BENCHMARK "Build the streaming benchmark" ON)
+
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(MSVC)
+  add_compile_options(/W4 /permissive- /utf-8)
+else()
+  add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+if(BASE_EXTRACTOR_SANITIZERS)
+  if(MSVC)
+    message(FATAL_ERROR "The combined ASan/UBSan build requires GCC or Clang")
+  endif()
+  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
+find_package(Threads REQUIRED)
+add_library(base_extractor STATIC
+  src/extractor.cpp src/io.cpp src/json.cpp src/safetensors.cpp src/sha256.cpp)
+target_include_directories(base_extractor PUBLIC include)
+target_compile_features(base_extractor PUBLIC cxx_std_20)
+target_link_libraries(base_extractor PRIVATE Threads::Threads)
+
+add_executable(safetensors-official-base-extractor src/main.cpp)
+target_link_libraries(safetensors-official-base-extractor PRIVATE base_extractor)
+
+include(CTest)
+if(BUILD_TESTING)
+  add_subdirectory(tests)
+endif()
+if(BASE_EXTRACTOR_BENCHMARK)
+  add_executable(bench_base_extractor bench/bench.cpp)
+  target_link_libraries(bench_base_extractor PRIVATE base_extractor)
+endif()

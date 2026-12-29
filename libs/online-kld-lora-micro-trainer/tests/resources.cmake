@@ -1,0 +1,13 @@
+execute_process(COMMAND "${CUOBJDUMP}" --dump-resource-usage "${LIBRARY}"
+                OUTPUT_VARIABLE report COMMAND_ERROR_IS_FATAL ANY)
+string(REGEX MATCHALL "REG:[0-9]+[^\n]*" entries "${report}")
+list(LENGTH entries count)
+if(NOT report MATCHES "arch = sm_86" OR count LESS 11)
+  message(FATAL_ERROR "Expected all 11 sm_86 kernels in ${LIBRARY}\n${report}")
+endif()
+foreach(entry IN LISTS entries)
+  if(NOT entry MATCHES "STACK:0 " OR NOT entry MATCHES "LOCAL:0( |$)")
+    message(FATAL_ERROR "Unexpected local memory use in ${LIBRARY}\n${report}")
+  endif()
+endforeach()
+message(STATUS "Verified zero local and stack bytes for ${count} sm_86 kernels")
