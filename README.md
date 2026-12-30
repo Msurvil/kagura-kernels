@@ -6,6 +6,8 @@
 
 ### Bare-metal, zero-dependency MIT C++20 & CUDA building blocks for high-throughput LLM & sparse MoE inference.
 
+**English** · **[简体中文](README.zh-CN.md)**
+
 [![Libraries](https://img.shields.io/badge/Libraries-374-7B61FF?style=flat-square)](libs/)
 [![C++20](https://img.shields.io/badge/C%2B%2B20-346%20pure%20CPU-4285F4?style=flat-square)](#library-catalog)
 [![CUDA](https://img.shields.io/badge/CUDA%20sm__86-28%20GPU-00D4FF?style=flat-square)](#library-catalog)
