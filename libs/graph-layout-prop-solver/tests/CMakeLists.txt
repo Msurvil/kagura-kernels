@@ -1,0 +1,5 @@
+foreach(test IN ITEMS propagation objectives joins parity boundaries workspace determinism allocations scale)
+  add_executable(test_${test} test_${test}.cpp)
+  target_link_libraries(test_${test} PRIVATE glp::graph_layout)
+  add_test(NAME ${test} COMMAND test_${test})
+endforeach()

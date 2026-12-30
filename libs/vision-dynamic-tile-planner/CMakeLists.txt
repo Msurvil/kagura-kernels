@@ -1,0 +1,40 @@
+cmake_minimum_required(VERSION 3.20)
+project(vision-dynamic-tile-planner VERSION 1.0.0 LANGUAGES CXX)
+
+include(CTest)
+option(VDTP_BUILD_BENCHMARK "Build the tile planner benchmark" ON)
+option(VDTP_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+
+add_library(vision_tiles STATIC src/planner.cpp src/geometry.cpp)
+add_library(vision_tiles::vision_tiles ALIAS vision_tiles)
+target_include_directories(vision_tiles PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_features(vision_tiles PUBLIC cxx_std_20)
+set_target_properties(vision_tiles PROPERTIES CXX_EXTENSIONS OFF)
+
+if(MSVC)
+    target_compile_options(vision_tiles PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(vision_tiles PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+endif()
+
+if(VDTP_SANITIZERS)
+    if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        message(FATAL_ERROR "VDTP_SANITIZERS requires GCC or Clang with ASan and UBSan")
+    endif()
+    target_compile_options(vision_tiles PUBLIC -fsanitize=address,undefined
+        -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    target_link_options(vision_tiles PUBLIC -fsanitize=address,undefined)
+endif()
+
+if(BUILD_TESTING)
+    foreach(suite IN ITEMS selection tokens budgets geometry projection extremes parity allocation boundaries)
+        add_executable(test_${suite} tests/test_${suite}.cpp)
+        target_link_libraries(test_${suite} PRIVATE vision_tiles::vision_tiles)
+        add_test(NAME ${suite} COMMAND test_${suite})
+    endforeach()
+endif()
+
+if(VDTP_BUILD_BENCHMARK)
+    add_executable(tile_planner_bench bench/tile_planner_bench.cpp)
+    target_link_libraries(tile_planner_bench PRIVATE vision_tiles::vision_tiles)
+endif()

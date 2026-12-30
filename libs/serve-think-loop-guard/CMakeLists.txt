@@ -1,0 +1,38 @@
+cmake_minimum_required(VERSION 3.20)
+project(serve_think_loop_guard LANGUAGES CXX)
+
+option(THINK_LOOP_SANITIZE "Enable address and undefined behavior sanitizers" OFF)
+option(THINK_LOOP_BENCH "Build the streaming benchmark" ON)
+
+add_library(think_loop STATIC src/think_budget.cpp src/loop_guard.cpp src/sentence.cpp)
+target_include_directories(think_loop PUBLIC include)
+target_compile_features(think_loop PUBLIC cxx_std_20)
+set_target_properties(think_loop PROPERTIES CXX_EXTENSIONS OFF)
+
+if(MSVC)
+    target_compile_options(think_loop PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(think_loop PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+endif()
+
+if(THINK_LOOP_SANITIZE)
+    if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        message(FATAL_ERROR "ASan and UBSan together require GCC or Clang")
+    endif()
+    target_compile_options(think_loop PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(think_loop PUBLIC -fsanitize=address,undefined)
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    foreach(test IN ITEMS budget boundaries periods parity sentences structured actions allocations)
+        add_executable(test_${test} tests/test_${test}.cpp)
+        target_link_libraries(test_${test} PRIVATE think_loop)
+        add_test(NAME ${test} COMMAND test_${test})
+    endforeach()
+endif()
+
+if(THINK_LOOP_BENCH)
+    add_executable(think_loop_bench bench/think_loop_bench.cpp)
+    target_link_libraries(think_loop_bench PRIVATE think_loop)
+endif()

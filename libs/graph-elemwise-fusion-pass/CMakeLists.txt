@@ -1,0 +1,42 @@
+cmake_minimum_required(VERSION 3.21)
+project(graph-elemwise-fusion-pass VERSION 1.0.0 LANGUAGES CXX)
+
+option(GEF_SANITIZE "Enable address and undefined behavior sanitizers" OFF)
+option(GEF_BENCHMARK "Build the 2000-node benchmark" ${PROJECT_IS_TOP_LEVEL})
+
+if(GEF_SANITIZE)
+    if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        message(FATAL_ERROR "GEF_SANITIZE requires GCC or Clang with ASan and UBSan")
+    endif()
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer
+                        -fno-sanitize-recover=all)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+add_library(graph-elemwise-fusion-pass STATIC src/planner.cpp)
+add_library(gef::fusion ALIAS graph-elemwise-fusion-pass)
+target_compile_features(graph-elemwise-fusion-pass PUBLIC cxx_std_20)
+target_include_directories(graph-elemwise-fusion-pass PUBLIC include)
+set_target_properties(graph-elemwise-fusion-pass PROPERTIES CXX_EXTENSIONS OFF)
+if(MSVC)
+    target_compile_options(graph-elemwise-fusion-pass PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(graph-elemwise-fusion-pass PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(PROJECT_IS_TOP_LEVEL)
+    include(CTest)
+endif()
+if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
+    foreach(test IN ITEMS vertical horizontal cycles dominators liveness
+                          boundaries parity allocations stress)
+        add_executable(test_${test} tests/test_${test}.cpp)
+        target_link_libraries(test_${test} PRIVATE gef::fusion)
+        add_test(NAME ${test} COMMAND test_${test})
+    endforeach()
+endif()
+
+if(GEF_BENCHMARK)
+    add_executable(fusion_bench bench/fusion.cpp)
+    target_link_libraries(fusion_bench PRIVATE gef::fusion)
+endif()

@@ -1,0 +1,37 @@
+cmake_minimum_required(VERSION 3.21)
+project(graph-layout-prop-solver VERSION 1.0.0 LANGUAGES CXX)
+
+option(GLP_SANITIZE "Enable address and undefined behavior sanitizers" OFF)
+option(GLP_BUILD_BENCHMARK "Build the layout benchmark" ${PROJECT_IS_TOP_LEVEL})
+
+add_library(graph_layout STATIC src/solver.cpp)
+add_library(glp::graph_layout ALIAS graph_layout)
+target_include_directories(graph_layout PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_features(graph_layout PUBLIC cxx_std_20)
+set_target_properties(graph_layout PROPERTIES CXX_EXTENSIONS OFF)
+
+if(MSVC)
+  target_compile_options(graph_layout PRIVATE /W4 /permissive-)
+else()
+  target_compile_options(graph_layout PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+endif()
+
+if(GLP_SANITIZE)
+  if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    message(FATAL_ERROR "GLP_SANITIZE needs GCC or Clang with ASan and UBSan")
+  endif()
+  target_compile_options(graph_layout PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
+  target_link_options(graph_layout PUBLIC -fsanitize=address,undefined)
+endif()
+
+if(PROJECT_IS_TOP_LEVEL)
+  include(CTest)
+  if(BUILD_TESTING)
+    add_subdirectory(tests)
+  endif()
+endif()
+
+if(GLP_BUILD_BENCHMARK)
+  add_executable(layout_bench bench/layout_bench.cpp)
+  target_link_libraries(layout_bench PRIVATE glp::graph_layout)
+endif()

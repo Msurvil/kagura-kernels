@@ -1,0 +1,35 @@
+cmake_minimum_required(VERSION 3.21)
+project(graph-subgraph-isomorphism LANGUAGES CXX)
+
+option(GSI_BUILD_TESTS "Build matcher tests" ${PROJECT_IS_TOP_LEVEL})
+option(GSI_BUILD_BENCHMARK "Build the 50-template benchmark" ${PROJECT_IS_TOP_LEVEL})
+option(GSI_SANITIZE "Enable address and undefined behavior sanitizers" OFF)
+
+if(GSI_SANITIZE)
+  if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    message(FATAL_ERROR "GSI_SANITIZE requires GCC or Clang with both sanitizers")
+  endif()
+  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer
+                      -fno-sanitize-recover=all)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
+add_library(gsi STATIC src/graph.cpp src/matcher.cpp)
+add_library(gsi::gsi ALIAS gsi)
+target_include_directories(gsi PUBLIC include)
+target_compile_features(gsi PUBLIC cxx_std_20)
+set_target_properties(gsi PROPERTIES CXX_EXTENSIONS OFF)
+
+if(GSI_BUILD_TESTS)
+  enable_testing()
+  foreach(name IN ITEMS fusion types edges induced anchor enumeration boundaries parity allocations)
+    add_executable(test_${name} tests/test_${name}.cpp)
+    target_link_libraries(test_${name} PRIVATE gsi::gsi)
+    add_test(NAME ${name} COMMAND test_${name})
+  endforeach()
+endif()
+
+if(GSI_BUILD_BENCHMARK)
+  add_executable(gsi_bench bench/match_rate.cpp)
+  target_link_libraries(gsi_bench PRIVATE gsi::gsi)
+endif()
