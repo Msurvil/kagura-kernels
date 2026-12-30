@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner.jpg" alt="kagura-kernels — Zero-dependency MIT C++20 & CUDA inference primitives" width="100%" />
+<img src="assets/banner-v2.jpg" alt="kagura-kernels — Zero-dependency MIT C++20 & CUDA inference primitives" width="100%" />
 
 <br />
 
